@@ -130,7 +130,9 @@ jobs:
                 name: Install PHP with extensions
                 uses: shivammathur/setup-php@v2
                 with:
-                    php-version: '8.4'
+                    # Psalm 4 crashes on PHP 8.4+ (implicit nullable deprecations
+                    # in its own code), so the analysis job is pinned to 8.3.
+                    php-version: '8.3'
                     extensions:  ${{ env.extensions }}
                     ini-values:  ${{ env.PHP_INI }}
                     tools:       composer:v2
