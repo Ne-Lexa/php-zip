@@ -464,8 +464,22 @@ class ZipFile implements \Countable, \ArrayAccess, \Iterator
         }
 
         $allowSymlink = (bool) $options[ZipOptions::EXTRACT_SYMLINKS];
+        $destDirRealPath = realpath($destDir);
 
         foreach ($symlinks as $linkPath => $target) {
+            if (
+                $allowSymlink
+                && \DIRECTORY_SEPARATOR !== '\\'
+                && ($destDirRealPath === false
+                    || !FilesUtil::isSymlinkTargetInsideRoot($target, $linkPath, $destDirRealPath))
+            ) {
+                // A symlink target that resolves outside the extraction
+                // directory is rejected (issue #101). The entry is skipped
+                // the same way as a failed symlink.
+                unset($extractedEntries[$linkPath]);
+                continue;
+            }
+
             if (!FilesUtil::symlink($target, $linkPath, $allowSymlink)) {
                 unset($extractedEntries[$linkPath]);
             }

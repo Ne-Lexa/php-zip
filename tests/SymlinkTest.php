@@ -77,4 +77,111 @@ final class SymlinkTest extends ZipTestCase
         yield 'allow' => [true];
         yield 'deny' => [false];
     }
+
+    /**
+     * A symlink entry whose target resolves outside the extraction directory
+     * must be skipped instead of created. See issue #101.
+     *
+     * @throws \Exception
+     */
+    public function testExtractSkipsSymlinkTargetOutsideRoot(): void
+    {
+        self::skipTestForWindows();
+
+        $root = $this->outputDirname;
+        $payloadDirname = $root . '/payload';
+        $dest = $root . '/extract-root/a/b';
+
+        self::assertTrue(mkdir($payloadDirname, 0755, true));
+        self::assertTrue(mkdir($dest, 0755, true));
+        self::assertNotFalse(file_put_contents($root . '/outside.txt', 'outside'));
+        // When extracted into $dest, "link" resolves to
+        // "extract-root/a/outside.txt", which is outside $dest.
+        self::assertTrue(symlink('../outside.txt', $payloadDirname . '/link'));
+
+        $zipFile = new ZipFile();
+        $zipFile->addFromFinder((new Finder())->in($payloadDirname));
+        $zipFile->saveAsFile($this->outputFilename);
+        $zipFile->close();
+
+        $zipFile->openFile($this->outputFilename);
+        $zipFile->extractTo($dest, null, [
+            ZipOptions::EXTRACT_SYMLINKS => true,
+        ], $extractedEntries);
+        $zipFile->close();
+
+        self::assertArrayNotHasKey($dest . '/link', $extractedEntries);
+        self::assertFalse(is_link($dest . '/link'));
+        self::assertFileDoesNotExist($root . '/extract-root/a/outside.txt');
+    }
+
+    /**
+     * A symlink entry with an absolute target must be skipped.
+     * See issue #101.
+     *
+     * @throws \Exception
+     */
+    public function testExtractSkipsSymlinkWithAbsoluteTarget(): void
+    {
+        self::skipTestForWindows();
+
+        $root = $this->outputDirname;
+        $payloadDirname = $root . '/payload';
+        $dest = $root . '/extract-root';
+
+        self::assertTrue(mkdir($payloadDirname, 0755, true));
+        self::assertTrue(mkdir($dest, 0755, true));
+        self::assertNotFalse(file_put_contents($payloadDirname . '/file.txt', 'contents'));
+        self::assertTrue(symlink($payloadDirname . '/file.txt', $payloadDirname . '/abslink'));
+
+        $zipFile = new ZipFile();
+        $zipFile->addFromFinder((new Finder())->in($payloadDirname));
+        $zipFile->saveAsFile($this->outputFilename);
+        $zipFile->close();
+
+        $zipFile->openFile($this->outputFilename);
+        $zipFile->extractTo($dest, null, [
+            ZipOptions::EXTRACT_SYMLINKS => true,
+        ], $extractedEntries);
+        $zipFile->close();
+
+        self::assertArrayNotHasKey($dest . '/abslink', $extractedEntries);
+        self::assertFalse(is_link($dest . '/abslink'));
+    }
+
+    /**
+     * A symlink entry whose target resolves inside the extraction directory
+     * is still created. See issue #101.
+     *
+     * @throws \Exception
+     */
+    public function testExtractCreatesSymlinkTargetInsideRoot(): void
+    {
+        self::skipTestForWindows();
+
+        $root = $this->outputDirname;
+        $payloadDirname = $root . '/payload';
+        $dest = $root . '/extract-root';
+
+        self::assertTrue(mkdir($payloadDirname . '/sub', 0755, true));
+        self::assertTrue(mkdir($dest, 0755, true));
+        self::assertNotFalse(file_put_contents($payloadDirname . '/sub/file.txt', 'contents'));
+        // "sub/link" resolves to "extract-root/sub/file.txt" - inside $dest.
+        self::assertTrue(symlink('file.txt', $payloadDirname . '/sub/link'));
+
+        $zipFile = new ZipFile();
+        $zipFile->addFromFinder((new Finder())->in($payloadDirname));
+        $zipFile->saveAsFile($this->outputFilename);
+        $zipFile->close();
+
+        $zipFile->openFile($this->outputFilename);
+        $zipFile->extractTo($dest, null, [
+            ZipOptions::EXTRACT_SYMLINKS => true,
+        ], $extractedEntries);
+        $zipFile->close();
+
+        self::assertArrayHasKey($dest . '/sub/link', $extractedEntries);
+        self::assertTrue(is_link($dest . '/sub/link'));
+        self::assertSame('file.txt', (string) (new \SplFileInfo($dest . '/sub/link'))->getLinkTarget());
+    }
 }
