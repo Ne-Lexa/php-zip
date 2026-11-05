@@ -18,6 +18,14 @@ namespace PhpZip\Tests\Internal;
  */
 class DummyFileSystemStream
 {
+    /**
+     * Stream context, assigned by PHP when the wrapper is registered.
+     * Declaring it prevents a dynamic property deprecation on PHP 8.2+.
+     *
+     * @var resource|null
+     */
+    public $context = null;
+
     /** @var resource */
     private $fp;
 

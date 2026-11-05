@@ -1583,7 +1583,7 @@ class ZipFileTest extends ZipTestCase
 
         // Test \Iterator
         reset($files);
-        $iterator = new \ArrayIterator($zipFile);
+        $iterator = new \ArrayIterator(iterator_to_array($zipFile));
         $iterator->rewind();
 
         while ($iterator->valid()) {
