@@ -16,7 +16,7 @@ final class ZipPlatform
     /** @var int MS-DOS OS */
     public const OS_DOS = 0;
 
-    /** @var int Amica OS */
+    /** @var int Amiga OS */
     public const OS_AMIGA = 1;
 
     /** @var int OpenVMS */
@@ -51,6 +51,7 @@ final class ZipPlatform
 
     /** @var int VSE */
     public const OS_VSE = 12;
+
     public const OS_QDOS = 12;
 
     /** @var int Acorn RISC OS */

@@ -92,7 +92,7 @@ final class AsiExtraFieldTest extends TestCase
     public function testInvalidParse(): void
     {
         $this->expectException(Crc32Exception::class);
-        $this->expectExceptionMessage('Asi Unix Extra Filed Data (expected CRC32 value');
+        $this->expectExceptionMessage('Asi Unix Extra Field Data (expected CRC32 value');
 
         AsiExtraField::unpackLocalFileData("\x01\x06\\\xF6\xEDA\x00\x00\x00\x00\xE8\x03\xE8\x03");
     }

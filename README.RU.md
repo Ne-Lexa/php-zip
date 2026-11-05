@@ -773,7 +773,7 @@ $zipFile->outputAsPsr7Response($response, $outputFilename, $mimeType);
 ```php
 $response = $zipFile->outputAsSymfonyResponse($outputFilename);
 ```
-Вы можете установить Mime-Type:
+Вы можете установить MIME-тип:
 ```php
 $mimeType = 'application/zip';
 $response = $zipFile->outputAsSymfonyResponse($outputFilename, $mimeType);

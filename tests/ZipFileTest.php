@@ -166,7 +166,7 @@ class ZipFileTest extends ZipTestCase
     public function testOpenFromStreamInvalidResourceType3(): void
     {
         $this->expectException(InvalidArgumentException::class);
-        $this->expectExceptionMessage('Directory stream not supported');
+        $this->expectExceptionMessage('Directory streams are not supported');
 
         $zipFile = new ZipFile();
         $zipFile->openFromStream(opendir(__DIR__));
@@ -174,6 +174,7 @@ class ZipFileTest extends ZipTestCase
 
     /**
      * @throws ZipException
+     *
      * @noinspection PhpUsageOfSilenceOperatorInspection
      * @noinspection NestedPositiveIfStatementsInspection
      */
@@ -481,7 +482,7 @@ class ZipFileTest extends ZipTestCase
     public function testRenameEntryToExistsNewEntry(): void
     {
         $this->expectException(InvalidArgumentException::class);
-        $this->expectExceptionMessage('is exists');
+        $this->expectExceptionMessage('already exists');
 
         $zipFile = new ZipFile();
         $zipFile['file'] = 'content';
@@ -1076,7 +1077,7 @@ class ZipFileTest extends ZipTestCase
     public function testExtractFail2(): void
     {
         $this->expectException(ZipException::class);
-        $this->expectExceptionMessage('Destination is not directory');
+        $this->expectExceptionMessage('Destination is not a directory');
 
         $zipFile = new ZipFile();
         $zipFile['file'] = 'content';
@@ -1093,7 +1094,7 @@ class ZipFileTest extends ZipTestCase
     public function testExtractFail3(): void
     {
         $this->expectException(ZipException::class);
-        $this->expectExceptionMessage('Destination is not writable directory');
+        $this->expectExceptionMessage('Destination is not a writable directory');
 
         static::skipTestForRootUser();
 
@@ -1194,7 +1195,7 @@ class ZipFileTest extends ZipTestCase
     public function testAddFromStreamInvalidResource(): void
     {
         $this->expectException(InvalidArgumentException::class);
-        $this->expectExceptionMessage('Stream is not resource');
+        $this->expectExceptionMessage('Stream is not a resource');
 
         $zipFile = new ZipFile();
         /** @noinspection PhpParamsInspection */
@@ -1504,7 +1505,7 @@ class ZipFileTest extends ZipTestCase
     public function testSaveAsStreamBadStream(): void
     {
         $this->expectException(InvalidArgumentException::class);
-        $this->expectExceptionMessage('handle is not resource');
+        $this->expectExceptionMessage('handle is not a resource');
 
         $zipFile = new ZipFile();
         /** @noinspection PhpParamsInspection */
@@ -2144,8 +2145,6 @@ class ZipFileTest extends ZipTestCase
      * @runInSeparateProcess
      *
      * @dataProvider provideOutputAsAttachment
-     *
-     * @param ?string $mimeType
      *
      * @throws ZipException
      */

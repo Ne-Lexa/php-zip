@@ -12,7 +12,7 @@ declare(strict_types=1);
 namespace PhpZip\Tests\Internal;
 
 /**
- * Try to load using dummy stream.
+ * A dummy stream wrapper for testing.
  *
  * @see https://www.php.net/streamwrapper
  */
@@ -24,7 +24,7 @@ class DummyFileSystemStream
      *
      * @var resource|null
      */
-    public $context = null;
+    public $context;
 
     /** @var resource */
     private $fp;

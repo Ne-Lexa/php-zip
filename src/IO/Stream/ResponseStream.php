@@ -14,7 +14,7 @@ namespace PhpZip\IO\Stream;
 use Psr\Http\Message\StreamInterface;
 
 /**
- * Implement PSR Message Stream.
+ * Implements a PSR-7 message stream.
  */
 class ResponseStream implements StreamInterface
 {
