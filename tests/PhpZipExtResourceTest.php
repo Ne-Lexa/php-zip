@@ -81,6 +81,7 @@ final class PhpZipExtResourceTest extends ZipTestCase
      *
      * @see https://github.com/php/php-src/blob/master/ext/zip/tests/bug40228.phpt
      * @see https://github.com/php/php-src/blob/master/ext/zip/tests/bug40228-mb.phpt
+     *
      * @dataProvider provideBug40228
      *
      * @throws ZipException

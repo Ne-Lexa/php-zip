@@ -33,7 +33,7 @@ abstract class ZipTestCase extends TestCase
         $tempDir = sys_get_temp_dir() . \DIRECTORY_SEPARATOR . 'phpunit-phpzip';
 
         if (!is_dir($tempDir) && !mkdir($tempDir, 0755, true) && !is_dir($tempDir)) {
-            throw new \RuntimeException(sprintf('Directory "%s" was not created', $tempDir));
+            throw new \RuntimeException(\sprintf('Directory "%s" was not created', $tempDir));
         }
         $this->outputFilename = $tempDir . \DIRECTORY_SEPARATOR . $id . '.zip';
         $this->outputDirname = $tempDir . \DIRECTORY_SEPARATOR . $id;
@@ -57,8 +57,6 @@ abstract class ZipTestCase extends TestCase
 
     /**
      * Assert correct zip archive.
-     *
-     * @param ?string $password
      */
     public static function assertCorrectZipArchive(string $filename, ?string $password = null): void
     {
@@ -138,7 +136,7 @@ abstract class ZipTestCase extends TestCase
     /**
      * Assert correct empty zip archive.
      *
-     * @param $filename
+     * @param mixed $filename
      */
     public static function assertCorrectEmptyZip($filename): void
     {

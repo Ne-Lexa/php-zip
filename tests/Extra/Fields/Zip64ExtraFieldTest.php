@@ -36,13 +36,6 @@ final class Zip64ExtraFieldTest extends TestCase
      *
      * @noinspection PhpTooManyParametersInspection
      *
-     * @param ?int    $uncompressedSize
-     * @param ?int    $compressedSize
-     * @param ?int    $localHeaderOffset
-     * @param ?int    $diskStart
-     * @param ?string $localBinaryData
-     * @param ?string $cdBinaryData
-     *
      * @throws ZipException
      */
     public function testExtraField(

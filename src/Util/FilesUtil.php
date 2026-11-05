@@ -263,14 +263,14 @@ final class FilesUtil
     public static function normalizeZipPath(string $path): string
     {
         if (strpos($path, "\0") !== false) {
-            throw new ZipException(sprintf('Invalid zip entry name "%s": contains NUL byte', $path));
+            throw new ZipException(\sprintf('Invalid zip entry name "%s": contains NUL byte', $path));
         }
 
         // A Windows drive-relative name ("C:evil.txt", "C:\dir\file.txt"),
         // a UNC path ("\\server\share\file") or a stream-wrapper-like name
         // would bypass the extraction directory when joined with it.
         if (preg_match('#^([A-Za-z]:|\\\\\\\\|[A-Za-z0-9+.-]+://)#', $path) === 1) {
-            throw new ZipException(sprintf('Invalid zip entry name "%s": absolute or unsafe path', $path));
+            throw new ZipException(\sprintf('Invalid zip entry name "%s": absolute or unsafe path', $path));
         }
 
         $parts = preg_split('#[/\\\\]#', $path);

@@ -63,6 +63,7 @@ class DateTimeConverter
         } elseif ($dosTime > self::MAX_DOS_TIME) {
             $dosTime = self::MAX_DOS_TIME;
         }
+
 //        date_default_timezone_set('UTC');
         return mktime(
             (($dosTime >> 11) & 0x1F),         // hours

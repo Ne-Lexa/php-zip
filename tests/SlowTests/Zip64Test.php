@@ -46,7 +46,7 @@ class Zip64Test extends ZipTestCase
 
         if ($needFreeSpace > $diskFreeSpace) {
             static::markTestIncomplete(
-                sprintf(
+                \sprintf(
                     'Not enough disk space for the test. Need to free %s',
                     FilesUtil::humanSize($needFreeSpace - $diskFreeSpace)
                 )
