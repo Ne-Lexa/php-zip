@@ -257,7 +257,8 @@ final class FilesUtil
      * Treats both "/" and "\" as path separators, removes "." and ".."
      * components and rejects absolute, drive-relative, UNC and stream-wrapper
      * style names, so that a crafted archive cannot escape the extraction
-     * directory (Zip Slip). See issues #39, #100.
+     * directory (Zip Slip). See issues #39, #100. Names that end with "\" or
+     * with a dot segment are rejected too, because they have no file name.
      *
      * @param string $path Zip path
      *
@@ -274,6 +275,12 @@ final class FilesUtil
         // would bypass the extraction directory when joined with it.
         if (preg_match('#^([A-Za-z]:|\\\\\\\\|[A-Za-z0-9+.-]+://)#', $path) === 1) {
             throw new ZipException(\sprintf('Invalid zip entry name "%s": absolute or unsafe path', $path));
+        }
+
+        // Without the last component the entry would be written under the name
+        // of its parent: "shell.php/." as "shell.php". Directories end with "/".
+        if (preg_match('#(^|[/\\\\])\.\.?$|\\\\$#D', $path) === 1) {
+            throw new ZipException(\sprintf('Invalid zip entry name "%s": no file name', $path));
         }
 
         $parts = preg_split('#[/\\\\]#', $path);
