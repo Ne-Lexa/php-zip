@@ -39,6 +39,9 @@ use PhpZip\Model\ZipEntry;
  */
 class ZipReader
 {
+    /** @var int number of successive empty reads after which the stream is considered broken */
+    private const MAX_EMPTY_READS = 100;
+
     /** @var int file size */
     protected int $size;
 
@@ -833,32 +836,44 @@ class ZipReader
                 \E_WARNING | \E_USER_WARNING | \E_NOTICE | \E_USER_NOTICE
             );
 
-            if ($skipCheckCrc) {
-                while ($offset < $limit) {
-                    $length = min($chunkSize, $limit - $offset);
-                    $buffer = fread($this->inStream, $length);
+            $contextHash = $skipCheckCrc ? null : hash_init('crc32b');
+            $emptyReads = 0;
 
-                    if ($buffer === false) {
-                        throw new ZipException(\sprintf('Error reading the contents of entry "%s".', $entry->getName()));
-                    }
-                    fwrite($outStream, $buffer);
-                    $offset += $length;
+            while ($offset < $limit) {
+                $buffer = fread($this->inStream, min($chunkSize, $limit - $offset));
+
+                if ($buffer === false) {
+                    throw new ZipException(\sprintf('Error reading the contents of entry "%s".', $entry->getName()));
                 }
-            } else {
-                $contextHash = hash_init('crc32b');
 
-                while ($offset < $limit) {
-                    $length = min($chunkSize, $limit - $offset);
-                    $buffer = fread($this->inStream, $length);
-
-                    if ($buffer === false) {
-                        throw new ZipException(\sprintf('Error reading the contents of entry "%s".', $entry->getName()));
+                if ($buffer === '') {
+                    // A stream wrapper may return nothing before the end of
+                    // the stream, but it must not be polled forever.
+                    if (feof($this->inStream) || ++$emptyReads >= self::MAX_EMPTY_READS) {
+                        throw new ZipException(
+                            \sprintf(
+                                'Unexpected end of data in entry "%s": read %d of %d bytes.',
+                                $entry->getName(),
+                                $offset,
+                                $limit
+                            )
+                        );
                     }
-                    fwrite($outStream, $buffer);
+
+                    continue;
+                }
+
+                $emptyReads = 0;
+                fwrite($outStream, $buffer);
+
+                if ($contextHash !== null) {
                     hash_update($contextHash, $buffer);
-                    $offset += $length;
                 }
+                // The stream may return less data than requested.
+                $offset += \strlen($buffer);
+            }
 
+            if ($contextHash !== null) {
                 $expectedCrc = (int) hexdec(hash_final($contextHash));
 
                 if ($expectedCrc !== $entry->getCrc()) {

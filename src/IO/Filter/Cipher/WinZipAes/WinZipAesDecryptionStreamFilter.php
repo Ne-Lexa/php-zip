@@ -86,7 +86,9 @@ class WinZipAesDecryptionStreamFilter extends \php_user_filter
             $this->readLength += $bucket->datalen;
 
             if ($this->readLength > $this->entry->getCompressedSize()) {
-                $this->buffer = substr($this->buffer, 0, $this->entry->getCompressedSize() - $this->readLength);
+                // the bucket may lie entirely behind the end of the entry data
+                $excess = min($bucket->datalen, $this->readLength - $this->entry->getCompressedSize());
+                $this->buffer = (string) substr($this->buffer, 0, \strlen($this->buffer) - $excess);
             }
 
             // read header

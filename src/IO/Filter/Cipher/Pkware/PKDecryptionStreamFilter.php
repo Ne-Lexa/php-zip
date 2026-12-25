@@ -95,14 +95,16 @@ class PKDecryptionStreamFilter extends \php_user_filter
             $this->readLength += $bucket->datalen;
 
             if ($this->readLength > $this->size) {
-                $buffer = substr($buffer, 0, $this->size - $this->readLength);
+                // the bucket may lie entirely behind the end of the entry data
+                $excess = min($bucket->datalen, $this->readLength - $this->size);
+                $buffer = (string) substr($buffer, 0, $bucket->datalen - $excess);
             }
 
             if (!$this->readHeader) {
                 $header = substr($buffer, 0, PKCryptContext::STD_DEC_HDR_SIZE);
                 $this->context->checkHeader($header, $this->checkByte);
 
-                $buffer = substr($buffer, PKCryptContext::STD_DEC_HDR_SIZE);
+                $buffer = (string) substr($buffer, PKCryptContext::STD_DEC_HDR_SIZE);
                 $this->readHeader = true;
             }
 
