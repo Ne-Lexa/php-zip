@@ -277,6 +277,16 @@ class ZipWriter
             return;
         }
 
+        if (
+            $entry->isEncrypted()
+            && $entry->getPassword() === null
+            && $zipData instanceof ZipSourceFileData
+            && $zipData->getSourceEntry()->getPassword() !== null
+        ) {
+            // only the read password is known, so the entry keeps it
+            $entry->setPassword($zipData->getSourceEntry()->getPassword());
+        }
+
         $entryStream = $zipData->getDataAsStream();
 
         if (stream_get_meta_data($entryStream)['seekable']) {

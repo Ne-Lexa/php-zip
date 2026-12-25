@@ -47,7 +47,9 @@ class ZipSourceFileData implements ZipData
             || $this->sourceEntry->getCompressionMethod() !== $entry->getCompressionMethod()
             || $this->sourceEntry->isEncrypted() !== $entry->isEncrypted()
             || $this->sourceEntry->getEncryptionMethod() !== $entry->getEncryptionMethod()
-            || $this->sourceEntry->getPassword() !== $entry->getPassword()
+            // The read password is set for the source entry only. An encrypted
+            // entry without its own password keeps the original one.
+            || ($entry->getPassword() !== null && $this->sourceEntry->getPassword() !== $entry->getPassword())
             || $this->sourceEntry->getCompressedSize() !== $entry->getCompressedSize()
             || $this->sourceEntry->getUncompressedSize() !== $entry->getUncompressedSize()
             || $this->sourceEntry->getCrc() !== $entry->getCrc();
