@@ -80,6 +80,26 @@ class WinZipAesContext
         $this->passwordVerifier = substr($hash, 2 * $keyStrengthBytes, self::PASSWORD_VERIFIER_SIZE);
     }
 
+    /**
+     * @param string $header salt and password verifier stored before the encrypted data
+     *
+     * @throws ZipAuthenticationException if the password is wrong
+     */
+    public static function createFromHeader(int $encryptionStrengthBits, string $password, string $header): self
+    {
+        $context = new self(
+            $encryptionStrengthBits,
+            $password,
+            substr($header, 0, -self::PASSWORD_VERIFIER_SIZE)
+        );
+
+        if (substr($header, -self::PASSWORD_VERIFIER_SIZE) !== $context->getPasswordVerifier()) {
+            throw new ZipAuthenticationException('Invalid password');
+        }
+
+        return $context;
+    }
+
     public function getPasswordVerifier(): string
     {
         return $this->passwordVerifier;
@@ -100,6 +120,14 @@ class WinZipAesContext
                 break;
             }
         }
+    }
+
+    /**
+     * Adds encrypted data to the authentication code without decrypting it.
+     */
+    public function updateHmac(string $encryptedData): void
+    {
+        hash_update($this->hmacContext, $encryptedData);
     }
 
     public function decryption(string $data): string
@@ -125,7 +153,7 @@ class WinZipAesContext
         $hmac = $this->getHmac();
 
         // check authenticationCode
-        if (strcmp($hmac, $authCode) !== 0) {
+        if (!hash_equals($hmac, $authCode)) {
             throw new ZipAuthenticationException('Authenticated WinZip AES entry content has been tampered with.');
         }
     }
@@ -133,7 +161,8 @@ class WinZipAesContext
     public function getHmac(): string
     {
         return substr(
-            hash_final($this->hmacContext, true),
+            // a finalized context cannot be used for decryption anymore
+            hash_final(hash_copy($this->hmacContext), true),
             0,
             self::FOOTER_SIZE
         );

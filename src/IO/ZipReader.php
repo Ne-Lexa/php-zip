@@ -19,8 +19,10 @@ use PhpZip\Constants\ZipEncryptionMethod;
 use PhpZip\Constants\ZipOptions;
 use PhpZip\Exception\Crc32Exception;
 use PhpZip\Exception\InvalidArgumentException;
+use PhpZip\Exception\ZipAuthenticationException;
 use PhpZip\Exception\ZipException;
 use PhpZip\IO\Filter\Cipher\Pkware\PKDecryptionStreamFilter;
+use PhpZip\IO\Filter\Cipher\WinZipAes\WinZipAesContext;
 use PhpZip\IO\Filter\Cipher\WinZipAes\WinZipAesDecryptionStreamFilter;
 use PhpZip\Model\Data\ZipSourceFileData;
 use PhpZip\Model\EndOfCentralDirectory;
@@ -721,6 +723,7 @@ class ZipReader
         fseek($this->inStream, $zipFileData->getOffset());
 
         $filters = [];
+        $filterParams = ['entry' => $entry];
 
         $skipCheckCrc = false;
         $isEncrypted = $entry->isEncrypted();
@@ -747,6 +750,9 @@ class ZipReader
                 if ($winZipAesExtra->isV2()) {
                     $skipCheckCrc = true;
                 }
+
+                $filterParams['context'] = $this->authenticateWinZipAesEntry($zipFileData, $winZipAesExtra);
+                fseek($this->inStream, $zipFileData->getOffset());
             } else {
                 PKDecryptionStreamFilter::register();
                 $cipherFilterName = PKDecryptionStreamFilter::FILTER_NAME;
@@ -755,9 +761,7 @@ class ZipReader
                 $this->inStream,
                 $cipherFilterName,
                 \STREAM_FILTER_READ,
-                [
-                    'entry' => $entry,
-                ]
+                $filterParams
             );
 
             if (!$encContextFilter) {
@@ -887,6 +891,85 @@ class ZipReader
                 stream_filter_remove($filters[$i - 1]);
             }
         }
+    }
+
+    /**
+     * Checks the authentication code of the whole entry before decryption.
+     *
+     * The sizes in the archive are not authenticated and the decompressor may
+     * stop before the end of the data, so the check cannot rely on how much
+     * data is read through the decryption filter.
+     *
+     * @throws ZipAuthenticationException
+     *
+     * @return WinZipAesContext|null the context for decryption or null if the entry has no data at all
+     */
+    private function authenticateWinZipAesEntry(
+        ZipSourceFileData $zipFileData,
+        WinZipAesExtraField $winZipAesExtra
+    ): ?WinZipAesContext {
+        $entry = $zipFileData->getSourceEntry();
+        $compressedSize = $entry->getCompressedSize();
+
+        // ZipWriter stores empty entries without the encryption header.
+        if ($compressedSize === 0 && $zipFileData->getUncompressedSize() === 0) {
+            return null;
+        }
+
+        $headerSize = $winZipAesExtra->getSaltSize() + WinZipAesContext::PASSWORD_VERIFIER_SIZE;
+        $remaining = $compressedSize - $headerSize - WinZipAesContext::FOOTER_SIZE;
+        $header = $remaining < 0 ? '' : $this->readSourceData($headerSize);
+
+        if (\strlen($header) === $headerSize) {
+            $context = WinZipAesContext::createFromHeader(
+                $winZipAesExtra->getEncryptionStrength(),
+                (string) $entry->getPassword(),
+                $header
+            );
+
+            while ($remaining > 0) {
+                $data = $this->readSourceData(min(8192, $remaining));
+
+                if ($data === '') {
+                    break;
+                }
+                $context->updateHmac($data);
+                $remaining -= \strlen($data);
+            }
+
+            $authenticationCode = $remaining > 0 ? '' : $this->readSourceData(WinZipAesContext::FOOTER_SIZE);
+
+            if (\strlen($authenticationCode) === WinZipAesContext::FOOTER_SIZE) {
+                $context->checkAuthCode($authenticationCode);
+
+                return $context;
+            }
+        }
+
+        throw new ZipAuthenticationException(
+            \sprintf('The WinZip AES authentication code of entry "%s" is missing or truncated.', $entry->getName())
+        );
+    }
+
+    /**
+     * Reads the specified number of bytes, or less if the stream ends.
+     */
+    private function readSourceData(int $length): string
+    {
+        $data = '';
+        $emptyReads = 0;
+
+        while (\strlen($data) < $length && $emptyReads < self::MAX_EMPTY_READS) {
+            $buffer = fread($this->inStream, $length - \strlen($data));
+
+            if ($buffer === false || ($buffer === '' && feof($this->inStream))) {
+                break;
+            }
+            $emptyReads = $buffer === '' ? $emptyReads + 1 : 0;
+            $data .= $buffer;
+        }
+
+        return $data;
     }
 
     /**
