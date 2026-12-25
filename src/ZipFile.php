@@ -61,6 +61,9 @@ class ZipFile implements \Countable, \ArrayAccess, \Iterator
         'xpi' => 'application/x-xpinstall',
     ];
 
+    /** @var int setuid, setgid and world-write bits, which are cleared on extraction */
+    private const UNSAFE_PERMISSIONS = 06002;
+
     protected ZipContainer $zipContainer;
 
     private ?ZipReader $reader = null;
@@ -290,6 +293,9 @@ class ZipFile implements \Countable, \ArrayAccess, \Iterator
      *
      * Extract the complete archive or the given files to the specified destination.
      *
+     * The unix permissions stored in the archive are applied without the setuid,
+     * setgid and world-write bits.
+     *
      * @param string     $destDir          location where to extract the files
      * @param mixed      $entries          entries to extract (array, string or null)
      * @param array      $options          extract options
@@ -353,7 +359,8 @@ class ZipFile implements \Countable, \ArrayAccess, \Iterator
         $destDir = rtrim($destDir, '/\\');
 
         foreach ($zipEntries as $entryName => $entry) {
-            $unixMode = $entry->getUnixMode();
+            // The archive must not grant setuid, setgid or world-write permissions.
+            $unixMode = $entry->getUnixMode() & ~self::UNSAFE_PERMISSIONS;
             $entryName = FilesUtil::normalizeZipPath($entryName);
             $file = $destDir . \DIRECTORY_SEPARATOR . $entryName;
 
