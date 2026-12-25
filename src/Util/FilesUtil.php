@@ -86,6 +86,8 @@ final class FilesUtil
                 case '.':
                 case '(':
                 case ')':
+                case '[':
+                case ']':
                 case '+':
                 case '|':
                 case '^':
@@ -109,7 +111,7 @@ final class FilesUtil
                     if ($escaping) {
                         $regexPattern .= '\\{';
                     } else {
-                        $regexPattern = '(';
+                        $regexPattern .= '(';
                         $inCurrent++;
                     }
                     $escaping = false;
@@ -120,9 +122,9 @@ final class FilesUtil
                         $regexPattern .= ')';
                         $inCurrent--;
                     } elseif ($escaping) {
-                        $regexPattern = '\\}';
+                        $regexPattern .= '\\}';
                     } else {
-                        $regexPattern = '}';
+                        $regexPattern .= '}';
                     }
                     $escaping = false;
                     break;
@@ -133,8 +135,9 @@ final class FilesUtil
                     } elseif ($escaping) {
                         $regexPattern .= '\\,';
                     } else {
-                        $regexPattern = ',';
+                        $regexPattern .= ',';
                     }
+                    $escaping = false;
                     break;
                 default:
                     $escaping = false;
