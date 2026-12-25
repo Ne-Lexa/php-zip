@@ -22,6 +22,9 @@ use PhpZip\Util\Iterator\IgnoreFilesRecursiveFilterIterator;
  */
 final class FilesUtil
 {
+    /** @var int limit of symlinks in one path, the same as in Linux */
+    private const MAX_FOLLOWED_SYMLINKS = 40;
+
     /**
      * Is empty directory.
      *
@@ -308,81 +311,104 @@ final class FilesUtil
             return file_put_contents($path, $target) !== false;
         }
 
+        // PHP follows an existing dangling link and would create the new one in
+        // another directory, where its relative target has another meaning.
+        if (is_link($path)) {
+            return false;
+        }
+
         return symlink($target, $path);
     }
 
     /**
-     * Checks that a symlink target, resolved against the link location,
-     * stays inside the given extraction root. See issue #101.
+     * Checks that a symlink target stays inside the given extraction root.
+     * See issue #101.
      *
-     * @param string $target       the raw symlink target stored in the zip entry
-     * @param string $linkPath     the filesystem path of the link being created
-     * @param string $rootRealPath the realpath of the extraction directory
+     * The target is resolved the way the operating system does it: ".." is
+     * applied to the directory a link leads to, not to the link name. A ".."
+     * after a component that does not exist is rejected, because the result
+     * depends on what is created there later. In this case the path of the
+     * component is returned in $missingPath, and the check can be repeated
+     * after this path has been created.
+     *
+     * @param string      $target       the raw symlink target stored in the zip entry
+     * @param string      $linkPath     the filesystem path of the link being created
+     * @param string      $rootRealPath the realpath of the extraction directory
+     * @param string|null $missingPath  the path that must exist to resolve the target
      */
-    public static function isSymlinkTargetInsideRoot(string $target, string $linkPath, string $rootRealPath): bool
-    {
+    public static function isSymlinkTargetInsideRoot(
+        string $target,
+        string $linkPath,
+        string $rootRealPath,
+        ?string &$missingPath = null
+    ): bool {
+        $missingPath = null;
         $rootRealPath = rtrim($rootRealPath, '/');
 
         if ($rootRealPath === ''
             || $target === ''
+            || \strlen($target) > \PHP_MAXPATHLEN
             || strpos($target, "\0") !== false
             || self::isAbsolutePath($target)
+            // "\" is a part of the name here, but a separator on Windows
+            || preg_match('#(^|[/\\\\])\.\.\\\\|\\\\\.\.([/\\\\]|$)#', $target) === 1
         ) {
             return false;
         }
 
-        $baseRealPath = realpath(\dirname($linkPath));
+        $path = realpath(\dirname($linkPath));
 
-        if ($baseRealPath === false) {
+        if ($path === false) {
             return false;
         }
 
-        // Lexically resolve the relative target against the link's parent
-        // directory (the link itself does not exist yet).
-        $stack = explode('/', $baseRealPath);
-        $targetParts = preg_split('#[/\\\\]#', $target);
+        $path = rtrim($path, '/');
+        $parts = explode('/', $target);
+        $firstMissingPath = null;
+        $followedLinks = 0;
 
-        foreach ($targetParts === false ? [] : $targetParts as $targetPart) {
-            if ($targetPart === '' || $targetPart === '.') {
+        while ($parts !== []) {
+            $part = array_shift($parts);
+
+            if ($part === '' || $part === '.') {
                 continue;
             }
-            if ($targetPart === '..') {
-                array_pop($stack);
+
+            if ($part === '..') {
+                if ($firstMissingPath !== null) {
+                    $missingPath = $firstMissingPath;
+
+                    return false;
+                }
+
+                if (!is_dir($path . '/')) {
+                    return false;
+                }
+                $path = substr($path, 0, (int) strrpos($path, '/'));
+
                 continue;
             }
-            $stack[] = $targetPart;
-        }
 
-        $resolvedPath = implode('/', $stack);
+            $path .= '/' . $part;
 
-        if ($resolvedPath !== $rootRealPath
-            && strpos($resolvedPath, $rootRealPath . '/') !== 0
-        ) {
-            return false;
-        }
-
-        // The resolved path must not traverse through a directory symlink
-        // planted by an earlier entry pointing outside the root. Find the
-        // first existing ancestor and verify its real location.
-        $prefix = $resolvedPath;
-
-        while (strpos($prefix, $rootRealPath) === 0) {
-            if (file_exists($prefix)) {
-                $prefixRealPath = realpath($prefix);
-
-                return $prefixRealPath !== false
-                    && ($prefixRealPath === $rootRealPath
-                        || strpos($prefixRealPath, $rootRealPath . '/') === 0);
+            if ($firstMissingPath !== null) {
+                continue;
             }
-            $parentPath = \dirname($prefix);
 
-            if ($parentPath === $prefix || strpos($parentPath, $rootRealPath) !== 0) {
-                break;
+            if (is_link($path)) {
+                $linkTarget = readlink($path);
+
+                if ($linkTarget === false || ++$followedLinks > self::MAX_FOLLOWED_SYMLINKS) {
+                    return false;
+                }
+                $path = $linkTarget[0] === '/' ? '' : substr($path, 0, (int) strrpos($path, '/'));
+                $parts = array_merge(explode('/', $linkTarget), $parts);
+            } elseif (!file_exists($path)) {
+                $firstMissingPath = $path;
             }
-            $prefix = $parentPath;
         }
 
-        return false;
+        return $path === $rootRealPath || strpos($path, $rootRealPath . '/') === 0;
     }
 
     public static function isBadCompressionFile(string $file): bool

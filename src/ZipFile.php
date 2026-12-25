@@ -447,27 +447,12 @@ class ZipFile implements \Countable, \ArrayAccess, \Iterator
             }
         }
 
-        $allowSymlink = (bool) $options[ZipOptions::EXTRACT_SYMLINKS];
-        $destDirRealPath = realpath($destDir);
-
-        foreach ($symlinks as $linkPath => $target) {
-            if (
-                $allowSymlink
-                && \DIRECTORY_SEPARATOR !== '\\'
-                && ($destDirRealPath === false
-                    || !FilesUtil::isSymlinkTargetInsideRoot($target, $linkPath, $destDirRealPath))
-            ) {
-                // A symlink target that resolves outside the extraction
-                // directory is rejected (issue #101). The entry is skipped
-                // the same way as a failed symlink.
-                unset($extractedEntries[$linkPath]);
-                continue;
-            }
-
-            if (!FilesUtil::symlink($target, $linkPath, $allowSymlink)) {
-                unset($extractedEntries[$linkPath]);
-            }
-        }
+        $failedSymlinks = $this->extractSymlinks(
+            $symlinks,
+            $destDir,
+            (bool) $options[ZipOptions::EXTRACT_SYMLINKS]
+        );
+        $extractedEntries = array_diff_key($extractedEntries, $failedSymlinks);
 
         krsort($lastModDirs, \SORT_NATURAL);
 
@@ -478,6 +463,72 @@ class ZipFile implements \Countable, \ArrayAccess, \Iterator
         ksort($extractedEntries);
 
         return $this;
+    }
+
+    /**
+     * @param array<string, string> $symlinks link path => target
+     *
+     * @return array<string, string> symlinks that have not been created
+     */
+    private function extractSymlinks(array $symlinks, string $destDir, bool $allowSymlink): array
+    {
+        $failed = [];
+
+        if (!$allowSymlink || \DIRECTORY_SEPARATOR === '\\') {
+            foreach ($symlinks as $linkPath => $target) {
+                if (!FilesUtil::symlink($target, $linkPath, $allowSymlink)) {
+                    $failed[$linkPath] = $target;
+                }
+            }
+
+            return $failed;
+        }
+
+        // the decisions below must not be based on outdated paths
+        clearstatcache(true);
+        $destDirRealPath = realpath($destDir);
+
+        if ($destDirRealPath === false) {
+            return $symlinks;
+        }
+
+        // A symlink target that resolves outside the extraction directory is
+        // rejected (issue #101), the entry is skipped the same way as a failed
+        // symlink. A target may go through another link of the archive, so such
+        // a link waits until the path it depends on has been created.
+        $queue = array_keys($symlinks);
+        $waiting = [];
+
+        for ($i = 0; isset($queue[$i]); $i++) {
+            $linkPath = $queue[$i];
+            $target = $symlinks[$linkPath];
+
+            if (!FilesUtil::isSymlinkTargetInsideRoot($target, $linkPath, $destDirRealPath, $missingPath)) {
+                $failed[$linkPath] = $target;
+
+                if ($missingPath !== null) {
+                    $waiting[$missingPath][] = $linkPath;
+                }
+
+                continue;
+            }
+
+            if (!FilesUtil::symlink($target, $linkPath, $allowSymlink)) {
+                $failed[$linkPath] = $target;
+
+                continue;
+            }
+
+            unset($failed[$linkPath]);
+            $createdPath = realpath(\dirname($linkPath)) . strrchr($linkPath, '/');
+
+            if (isset($waiting[$createdPath])) {
+                array_push($queue, ...$waiting[$createdPath]);
+                unset($waiting[$createdPath]);
+            }
+        }
+
+        return $failed;
     }
 
     /**
