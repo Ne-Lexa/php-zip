@@ -65,7 +65,11 @@ class PKEncryptionStreamFilter extends \php_user_filter
         // init keys
         $this->context = new PKCryptContext($password);
 
-        $crc = $entry->isDataDescriptorRequired() || $entry->getCrc() === ZipEntry::UNKNOWN
+        // Readers check the last header byte against the time if the data
+        // descriptor is used, even when the CRC is already known.
+        $crc = $entry->isDataDescriptorEnabled()
+            || $entry->isDataDescriptorRequired()
+            || $entry->getCrc() === ZipEntry::UNKNOWN
             ? ($entry->getDosTime() & 0x0000FFFF) << 16
             : $entry->getCrc();
 

@@ -92,7 +92,14 @@ class ZipWriter
         $relativeOffset = ftell($outStream);
         $entry->setLocalHeaderOffset($relativeOffset);
 
-        if ($entry->isEncrypted() && $entry->getEncryptionMethod() === ZipEncryptionMethod::PKWARE) {
+        // The flag tells readers how to verify the password: by the time if it
+        // is set, by the CRC otherwise. Data that is already encrypted is copied
+        // as is, so its flag must not be changed.
+        if (
+            $entry->isEncrypted()
+            && $entry->getEncryptionMethod() === ZipEncryptionMethod::PKWARE
+            && !$this->isCopyOfSourceData($entry)
+        ) {
             $entry->enableDataDescriptor(true);
         }
 
@@ -263,7 +270,7 @@ class ZipWriter
         //     (PHP cannot apply the filter for encryption after the compression
         //     filter, so a temporary stream is created for the compressed data)
 
-        if ($zipData instanceof ZipSourceFileData && !$zipData->hasRecompressData($entry)) {
+        if ($zipData instanceof ZipSourceFileData && $this->isCopyOfSourceData($entry)) {
             // data of source zip file -> copy compressed data
             $zipData->copyCompressedDataToStream($outStream);
 
@@ -375,6 +382,16 @@ class ZipWriter
             );
             fseek($outStream, 0, \SEEK_END);
         }
+    }
+
+    /**
+     * Returns whether the data of the source archive is written unchanged.
+     */
+    private function isCopyOfSourceData(ZipEntry $entry): bool
+    {
+        $zipData = $entry->getData();
+
+        return $zipData instanceof ZipSourceFileData && !$zipData->hasRecompressData($entry);
     }
 
     /**
