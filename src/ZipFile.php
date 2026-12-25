@@ -108,8 +108,12 @@ class ZipFile implements \Countable, \ArrayAccess, \Iterator
                 throw new InvalidArgumentException($errorString, $errorNumber);
             }
         );
-        $handle = fopen($filename, 'rb');
-        restore_error_handler();
+
+        try {
+            $handle = fopen($filename, 'rb');
+        } finally {
+            restore_error_handler();
+        }
 
         return $this->openFromStream($handle, $options);
     }
@@ -429,8 +433,12 @@ class ZipFile implements \Countable, \ArrayAccess, \Iterator
                     );
                 }
             );
-            $handle = fopen($file, 'w+b');
-            restore_error_handler();
+
+            try {
+                $handle = fopen($file, 'w+b');
+            } finally {
+                restore_error_handler();
+            }
 
             try {
                 $zipData->copyDataToStream($handle);
@@ -1479,8 +1487,12 @@ class ZipFile implements \Countable, \ArrayAccess, \Iterator
                 throw new InvalidArgumentException($errorString, $errorNumber);
             }
         );
-        $handle = fopen($tempFilename, 'w+b');
-        restore_error_handler();
+
+        try {
+            $handle = fopen($tempFilename, 'w+b');
+        } finally {
+            restore_error_handler();
+        }
         $this->saveAsStream($handle);
 
         $reopen = false;
