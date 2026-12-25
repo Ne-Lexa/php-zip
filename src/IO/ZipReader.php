@@ -368,14 +368,18 @@ class ZipReader
             $unicodePathExtraField = $zipEntry->getExtraField(UnicodePathExtraField::HEADER_ID);
 
             if ($unicodePathExtraField !== null && $unicodePathExtraField->getCrc32() === crc32($entryName)) {
-                $unicodePath = $unicodePathExtraField->getUnicodeValue();
+                $unicodePath = ltrim(str_replace('\\', '/', $unicodePathExtraField->getUnicodeValue()), '/');
 
-                if ($unicodePath !== '') {
-                    $unicodePath = str_replace('\\', '/', $unicodePath);
-
-                    if (substr_count($entryName, '/') === substr_count($unicodePath, '/')) {
-                        $entryName = $unicodePath;
-                    }
+                if (
+                    $unicodePath !== ''
+                    && substr_count($entryName, '/') === substr_count($unicodePath, '/')
+                    // a file must not become a directory and vice versa
+                    && $zipEntry->isDirectory() === (substr($unicodePath, -1) === '/')
+                ) {
+                    // The entry name and the container key must match, otherwise the name
+                    // checked by an application differs from the name used by extractTo().
+                    $zipEntry->applyUnicodePath($unicodePath);
+                    $entryName = $zipEntry->getName();
                 }
             }
 

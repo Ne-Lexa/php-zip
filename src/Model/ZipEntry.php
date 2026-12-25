@@ -255,6 +255,24 @@ class ZipEntry
     }
 
     /**
+     * Replaces the raw header name with the value of the Info-ZIP Unicode Path extra field.
+     *
+     * Unlike {@see ZipEntry::rename()}, this method changes the entry in place, because
+     * the source data refers to this object, and keeps the external attributes.
+     *
+     * @internal
+     */
+    public function applyUnicodePath(string $unicodePath): void
+    {
+        $externalAttributes = $this->externalAttributes;
+        $this->setName($unicodePath);
+        $this->externalAttributes = $externalAttributes;
+
+        // The checksum in the extra field refers to the replaced name.
+        $this->removeExtraField(UnicodePathExtraField::HEADER_ID);
+    }
+
+    /**
      * Returns the ZIP entry name.
      */
     public function getName(): string
