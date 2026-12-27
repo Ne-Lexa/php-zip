@@ -819,8 +819,40 @@ class ZipEntryTest extends TestCase
         $zipEntry->setTime(ZipEntry::UNKNOWN);
         static::assertSame($zipEntry->getDosTime(), 0);
 
+        // January 1st, 1980 is the smallest date
         $zipEntry->setTime(0);
-        static::assertSame($zipEntry->getDosTime(), 0);
+        static::assertSame($zipEntry->getDosTime(), 0x00210000);
+    }
+
+    /**
+     * @dataProvider provideTimeOutOfDosRange
+     */
+    public function testTimeOutOfDosRange(string $time, string $expected): void
+    {
+        $zipEntry = new ZipEntry('entry');
+        $zipEntry->setTime((new \DateTimeImmutable($time))->getTimestamp());
+        static::assertSame($expected, date('Y-m-d H:i:s', $zipEntry->getTime()));
+    }
+
+    /**
+     * @return array<string, array{string, string}>
+     */
+    public function provideTimeOutOfDosRange(): array
+    {
+        return [
+            'before 1980' => ['1975-06-07 08:09:10', '1980-01-01 00:00:00'],
+            'the smallest' => ['1980-01-01 00:00:00', '1980-01-01 00:00:00'],
+            'the next one' => ['1980-01-01 00:00:02', '1980-01-01 00:00:02'],
+            'the largest' => ['2107-12-31 23:59:58', '2107-12-31 23:59:58'],
+            'after 2107' => ['2110-01-02 03:04:05', '2107-12-31 23:59:58'],
+        ];
+    }
+
+    public function testZeroDosTime(): void
+    {
+        $zipEntry = new ZipEntry('entry');
+        $zipEntry->setDosTime(0);
+        static::assertSame('1980-01-01 00:00:00', date('Y-m-d H:i:s', $zipEntry->getTime()));
     }
 
     /**
