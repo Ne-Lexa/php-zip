@@ -766,6 +766,16 @@ class ZipEntryTest extends TestCase
         ];
     }
 
+    public function testReadOnlyAttribute(): void
+    {
+        $zipEntry = new ZipEntry('entry');
+        $zipEntry->setUnixMode(0100444);
+        static::assertSame(DosAttrs::DOS_READ_ONLY | DosAttrs::DOS_ARCHIVE, $zipEntry->getExternalAttributes() & 0xFF);
+
+        $zipEntry->setUnixMode(0100644);
+        static::assertSame(DosAttrs::DOS_ARCHIVE, $zipEntry->getExternalAttributes() & 0xFF);
+    }
+
     /**
      * The flags of the previous level must not remain.
      */

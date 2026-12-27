@@ -1054,7 +1054,7 @@ class ZipEntry
         $this->setExternalAttributes(
             ($mode << 16)
             // MS-DOS read-only attribute
-            | (($mode & UnixStat::UNX_IWUSR) === 0 ? DosAttrs::DOS_HIDDEN : 0)
+            | (($mode & UnixStat::UNX_IWUSR) === 0 ? DosAttrs::DOS_READ_ONLY : 0)
             // MS-DOS directory flag
             | ($this->isDirectory() ? DosAttrs::DOS_DIRECTORY : DosAttrs::DOS_ARCHIVE)
         );
