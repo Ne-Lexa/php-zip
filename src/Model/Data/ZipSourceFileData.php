@@ -11,8 +11,10 @@ declare(strict_types=1);
 
 namespace PhpZip\Model\Data;
 
+use PhpZip\Constants\ZipEncryptionMethod;
 use PhpZip\Exception\Crc32Exception;
 use PhpZip\Exception\ZipException;
+use PhpZip\IO\Filter\Cipher\Pkware\PKCryptContext;
 use PhpZip\IO\ZipReader;
 use PhpZip\Model\ZipData;
 use PhpZip\Model\ZipEntry;
@@ -52,7 +54,20 @@ class ZipSourceFileData implements ZipData
             || ($entry->getPassword() !== null && $this->sourceEntry->getPassword() !== $entry->getPassword())
             || $this->sourceEntry->getCompressedSize() !== $entry->getCompressedSize()
             || $this->sourceEntry->getUncompressedSize() !== $entry->getUncompressedSize()
-            || $this->sourceEntry->getCrc() !== $entry->getCrc();
+            || $this->sourceEntry->getCrc() !== $entry->getCrc()
+            || $this->isPkwareCheckByteChanged($entry);
+    }
+
+    /**
+     * The encrypted data contains a byte of the modification time or of the
+     * CRC, and readers compare it with the header to verify the password.
+     * The data cannot be copied unchanged if that byte of the header differs.
+     */
+    private function isPkwareCheckByteChanged(ZipEntry $entry): bool
+    {
+        return $entry->isEncrypted()
+            && $entry->getEncryptionMethod() === ZipEncryptionMethod::PKWARE
+            && PKCryptContext::getCheckByte($this->sourceEntry) !== PKCryptContext::getCheckByte($entry);
     }
 
     /**

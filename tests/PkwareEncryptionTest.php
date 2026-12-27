@@ -78,6 +78,56 @@ final class PkwareEncryptionTest extends ZipTestCase
     }
 
     /**
+     * @dataProvider provideArchivers
+     *
+     * @throws ZipException
+     */
+    public function testChangeTimeOfEncryptedEntries(string $archiver): void
+    {
+        $contents = $this->createArchive($archiver, self::PASSWORD);
+        $time = mktime(3, 4, 6, 1, 2, 2020);
+
+        $zipFile = new ZipFile();
+        $zipFile->openFile($this->outputFilename);
+        $zipFile->setReadPassword(self::PASSWORD);
+
+        foreach ($zipFile->getEntries() as $entry) {
+            // the new time must differ in the byte that is used by the check
+            self::assertNotSame(
+                ($entry->getDosTime() >> 8) & 0xFF,
+                ((clone $entry)->setTime($time)->getDosTime() >> 8) & 0xFF
+            );
+            $entry->setTime($time);
+        }
+        $zipFile->saveAsFile($this->outputFilename);
+
+        self::assertSame($time, $zipFile->getEntry('big.txt')->getTime());
+        $zipFile->close();
+
+        $this->assertReadable($contents);
+    }
+
+    /**
+     * The entry cannot be encrypted again without the password, and a copy
+     * would be rejected by every reader.
+     *
+     * @throws ZipException
+     */
+    public function testChangeTimeOfEncryptedEntriesWithoutPassword(): void
+    {
+        $this->createArchive('php-zip', self::PASSWORD);
+
+        $zipFile = new ZipFile();
+        $zipFile->openFile($this->outputFilename);
+        $entry = $zipFile->getEntry('big.txt');
+        $entry->setDosTime($entry->getDosTime() ^ 0x0800);
+
+        $this->expectException(ZipException::class);
+        $this->expectExceptionMessage('Cannot get the password for entry big.txt');
+        $zipFile->outputAsString();
+    }
+
+    /**
      * @return \Generator<string, array{string}>
      */
     public function provideArchivers(): \Generator
@@ -100,7 +150,9 @@ final class PkwareEncryptionTest extends ZipTestCase
         ];
 
         foreach ($contents as $name => $data) {
-            self::assertNotFalse(file_put_contents($this->outputDirname . '/' . $name, $data));
+            $filename = $this->outputDirname . '/' . $name;
+            self::assertNotFalse(file_put_contents($filename, $data));
+            self::assertTrue(touch($filename, mktime(12, 30, 0, 6, 15, 2021)));
         }
 
         if ($archiver === 'php-zip') {

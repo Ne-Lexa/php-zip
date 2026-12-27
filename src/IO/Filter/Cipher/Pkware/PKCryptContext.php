@@ -13,6 +13,7 @@ namespace PhpZip\IO\Filter\Cipher\Pkware;
 
 use PhpZip\Exception\RuntimeException;
 use PhpZip\Exception\ZipAuthenticationException;
+use PhpZip\Model\ZipEntry;
 use PhpZip\Util\MathUtil;
 
 /**
@@ -291,6 +292,20 @@ class PKCryptContext
 
     /** @var array encryption keys */
     private array $keys;
+
+    /**
+     * Returns the expected last byte of the encryption header, readers use it
+     * to verify the password. It belongs to the time if the entry has a data
+     * descriptor, and to the CRC otherwise.
+     *
+     * @internal
+     */
+    public static function getCheckByte(ZipEntry $entry): int
+    {
+        return $entry->isDataDescriptorEnabled()
+            ? ($entry->getDosTime() >> 8) & 0xFF
+            : ($entry->getCrc() >> 24) & 0xFF;
+    }
 
     public function __construct(string $password)
     {

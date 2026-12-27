@@ -62,11 +62,7 @@ class PKDecryptionStreamFilter extends \php_user_filter
         $this->context = new PKCryptContext($password);
 
         // init check byte
-        if ($entry->isDataDescriptorEnabled()) {
-            $this->checkByte = ($entry->getDosTime() >> 8) & 0xFF;
-        } else {
-            $this->checkByte = ($entry->getCrc() >> 24) & 0xFF;
-        }
+        $this->checkByte = PKCryptContext::getCheckByte($entry);
 
         $this->readLength = 0;
         $this->readHeader = false;
