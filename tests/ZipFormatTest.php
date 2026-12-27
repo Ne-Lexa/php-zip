@@ -16,9 +16,12 @@ use PhpZip\Constants\ZipEncryptionMethod;
 use PhpZip\Constants\ZipOptions;
 use PhpZip\Exception\ZipException;
 use PhpZip\Model\Extra\Fields\ExtendedTimestampExtraField;
+use PhpZip\Model\Extra\Fields\NtfsExtraField;
+use PhpZip\Model\Extra\Fields\OldUnixExtraField;
 use PhpZip\Model\Extra\Fields\UnicodeCommentExtraField;
 use PhpZip\Model\Extra\Fields\UnicodePathExtraField;
 use PhpZip\Model\Extra\Fields\Zip64ExtraField;
+use PhpZip\Model\Extra\ZipExtraField;
 use PhpZip\ZipFile;
 
 /**
@@ -307,6 +310,53 @@ final class ZipFormatTest extends ZipTestCase
         $zipFile->openFromString(self::buildArchive([['name' => 'a.txt', 'comment' => 'new', 'extra' => $extra]]));
         self::assertSame('new', $zipFile->getEntryComment('a.txt'));
         $zipFile->close();
+    }
+
+    /**
+     * @dataProvider provideTimeExtraFields
+     */
+    public function testSetTimeUpdatesExtraFields(ZipExtraField $local, ZipExtraField $central, ?int $accessTime): void
+    {
+        $pack = static fn (int $headerId, string $data): string => pack('vv', $headerId, \strlen($data)) . $data;
+        $data = self::buildArchive([[
+            'name' => 'a.txt',
+            'localExtra' => $pack($local->getHeaderId(), $local->packLocalFileData()),
+            'extra' => $pack($central->getHeaderId(), $central->packCentralDirData()),
+        ]]);
+
+        $zipFile = new ZipFile();
+        $zipFile->openFromString($data);
+        self::assertSame(1500000000, $zipFile->getEntry('a.txt')->getMTime()->getTimestamp());
+        $zipFile->getEntry('a.txt')->setTime(1600000001);
+        $data = $zipFile->outputAsString();
+        $zipFile->close();
+
+        $zipFile->openFromString($data);
+        $entry = $zipFile->getEntry('a.txt');
+        self::assertSame(1600000001, $entry->getMTime()->getTimestamp());
+        self::assertSame(1600000000, $entry->getTime());
+        self::assertSame($accessTime, $entry->getATime()->getTimestamp());
+        $entry->getLocalExtraFields()->clear();
+        self::assertSame(1600000001, $entry->getMTime()->getTimestamp());
+        $zipFile->close();
+    }
+
+    /**
+     * @return array<string, array{ZipExtraField, ZipExtraField, int}>
+     */
+    public function provideTimeExtraFields(): array
+    {
+        $modifyTime = new \DateTimeImmutable('@1500000000');
+        $accessTime = new \DateTimeImmutable('@1500000005');
+        $ntfs = NtfsExtraField::create($modifyTime, $accessTime, $modifyTime);
+        $extended = ExtendedTimestampExtraField::create(1500000000, 1500000005, null);
+        $oldUnix = new OldUnixExtraField(1500000005, 1500000000, 1000, 1000);
+
+        return [
+            'NTFS' => [$ntfs, $ntfs, 1500000005],
+            'extended timestamp' => [$extended, $extended, 1500000005],
+            'old Unix' => [$oldUnix, $oldUnix, 1500000005],
+        ];
     }
 
     /**

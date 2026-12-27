@@ -693,11 +693,42 @@ class ZipEntry
     {
         if ($unixTimestamp !== self::UNKNOWN) {
             $this->setDosTime(DateTimeConverter::unixToMsDos($unixTimestamp));
+            $this->updateExtraFieldsTime($unixTimestamp);
         } else {
             $this->dosTime = 0;
         }
 
         return $this;
+    }
+
+    /**
+     * The modification time in the extra fields is more exact, and it is used
+     * instead of the DOS time.
+     */
+    private function updateExtraFieldsTime(int $unixTimestamp): void
+    {
+        // the Unix fields contain signed 32-bit values
+        $unixTime = $unixTimestamp <= 0x7FFFFFFF ? $unixTimestamp : null;
+
+        foreach ([$this->localExtraFields, $this->cdExtraFields] as $extraFields) {
+            $ntfsExtra = $extraFields->get(NtfsExtraField::HEADER_ID);
+
+            if ($ntfsExtra instanceof NtfsExtraField) {
+                $ntfsExtra->setModifyDateTime(new \DateTimeImmutable('@' . $unixTimestamp));
+            }
+
+            $extendedExtra = $extraFields->get(ExtendedTimestampExtraField::HEADER_ID);
+
+            if ($extendedExtra instanceof ExtendedTimestampExtraField) {
+                $extendedExtra->setModifyTime($unixTime);
+            }
+
+            $oldUnixExtra = $extraFields->get(OldUnixExtraField::HEADER_ID);
+
+            if ($oldUnixExtra instanceof OldUnixExtraField) {
+                $oldUnixExtra->setModifyTime($unixTime);
+            }
+        }
     }
 
     /**
