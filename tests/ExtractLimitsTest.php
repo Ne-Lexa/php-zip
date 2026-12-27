@@ -174,6 +174,34 @@ final class ExtractLimitsTest extends ZipTestCase
     }
 
     /**
+     * A target that has grown must not be loaded into memory.
+     *
+     * @runInSeparateProcess
+     *
+     * @preserveGlobalState disabled
+     */
+    public function testMemoryForGrownSymlink(): void
+    {
+        ini_set('memory_limit', '-1');
+        self::assertTrue(mkdir($this->outputDirname, 0755, true));
+        $stream = tmpfile();
+        self::assertIsResource($stream);
+        fwrite($stream, 'target');
+
+        $zipFile = new ZipFile();
+        $zipFile->addFromStream($stream, 'link');
+        $zipFile->getEntry('link')->setUnixMode(0120777);
+        ftruncate($stream, 100 * 1024 * 1024);
+
+        try {
+            $zipFile->extractTo($this->outputDirname, null, [ZipOptions::MAX_EXTRACTED_SIZE => 6]);
+            self::fail('The limit is ignored');
+        } catch (ZipException $e) {
+            self::assertLessThan(50 * 1024 * 1024, memory_get_peak_usage());
+        }
+    }
+
+    /**
      * All blocks of a small BZIP2 entry must not be decompressed at once.
      *
      * @dataProvider provideBzip2Sources

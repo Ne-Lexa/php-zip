@@ -427,12 +427,15 @@ class ZipFile implements \Countable, \ArrayAccess, \Iterator
             }
 
             if ($entry->isUnixSymlink()) {
-                $target = $zipData->getDataAsString();
-
-                if ($isSizeLimited && \strlen($target) > self::getExpectedSize($entry)) {
-                    throw self::createSizeChangedException($entry);
+                if ($isSizeLimited && !$zipData instanceof ZipSourceFileData) {
+                    $targetStream = fopen('php://temp', 'w+b');
+                    self::copyDataOfExpectedSize($entry, $zipData, $targetStream);
+                    rewind($targetStream);
+                    $symlinks[$file] = stream_get_contents($targetStream);
+                    fclose($targetStream);
+                } else {
+                    $symlinks[$file] = $zipData->getDataAsString();
                 }
-                $symlinks[$file] = $target;
 
                 continue;
             }
@@ -586,15 +589,10 @@ class ZipFile implements \Countable, \ArrayAccess, \Iterator
         }
 
         if ((string) fread($stream, 1) !== '') {
-            throw self::createSizeChangedException($entry);
+            throw new ZipException(
+                \sprintf('The size of entry "%s" has increased since it was added.', $entry->getName())
+            );
         }
-    }
-
-    private static function createSizeChangedException(ZipEntry $entry): ZipException
-    {
-        return new ZipException(
-            \sprintf('The size of entry "%s" has increased since it was added.', $entry->getName())
-        );
     }
 
     /**
