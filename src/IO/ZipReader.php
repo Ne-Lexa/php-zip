@@ -390,6 +390,10 @@ class ZipReader
         for ($numEntries = $endCD->getEntryCount(); $numEntries > 0; $numEntries--) {
             $zipEntry = $this->readZipEntry($cdStream);
 
+            if ($zipEntry === null) {
+                continue;
+            }
+
             $entries[$zipEntry->getName()] = $zipEntry;
         }
 
@@ -424,8 +428,10 @@ class ZipReader
      * @param resource $stream
      *
      * @throws ZipException
+     *
+     * @return ZipEntry|null null if the entry is the root directory
      */
-    protected function readZipEntry($stream): ZipEntry
+    protected function readZipEntry($stream): ?ZipEntry
     {
         if (unpack('V', self::readBytes($stream, 4))[1] !== ZipConstants::CENTRAL_FILE_HEADER) {
             throw new ZipException('Corrupt zip file. Cannot read zip entry.');
@@ -496,12 +502,13 @@ class ZipReader
             }
         }
 
-        if ($name === '') {
-            $name = self::NAME_OF_UNNAMED_ENTRY;
-        }
-
         if (ltrim($name, '\\/') === '') {
-            throw new ZipException('Corrupt zip file. The entry has no name.');
+            if ($name !== '' && $uncompressedSize === 0) {
+                // Some tools add the root directory, there is nothing to extract.
+                return null;
+            }
+
+            $name = self::NAME_OF_UNNAMED_ENTRY;
         }
 
         $zipEntry = ZipEntry::create(

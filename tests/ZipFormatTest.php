@@ -360,6 +360,43 @@ final class ZipFormatTest extends ZipTestCase
     }
 
     /**
+     * @testWith ["/"]
+     *           ["\\\\"]
+     *           ["//"]
+     */
+    public function testRootDirectory(string $name): void
+    {
+        self::assertTrue(mkdir($this->outputDirname, 0755, true));
+
+        $zipFile = new ZipFile();
+        $zipFile->openFromString(self::buildArchive([
+            ['name' => $name, 'comment' => 'root', 'extra' => pack('vvCV', 0x5455, 5, 1, 1600000000)],
+            ['name' => 'a.txt', 'data' => 'A'],
+        ]));
+        self::assertSame(['a.txt'], $zipFile->getListFiles());
+        $zipFile->extractTo($this->outputDirname);
+        self::assertSame(['.', '..', 'a.txt'], scandir($this->outputDirname));
+        $data = $zipFile->outputAsString();
+        $zipFile->close();
+
+        $zipFile->openFromString($data);
+        self::assertSame('A', $zipFile['a.txt']);
+        $zipFile->close();
+    }
+
+    /**
+     * The contents must not be lost silently.
+     */
+    public function testRootNameWithContents(): void
+    {
+        $zipFile = new ZipFile();
+        $zipFile->openFromString(self::buildArchive([['name' => '/', 'data' => 'contents']]));
+        self::assertSame(['-'], $zipFile->getListFiles());
+        self::assertSame('contents', $zipFile['-']);
+        $zipFile->close();
+    }
+
+    /**
      * Damaged headers must be reported by ZipException only.
      */
     public function testDamagedHeaders(): void
