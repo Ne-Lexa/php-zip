@@ -790,30 +790,32 @@ class ZipFile implements \Countable, \ArrayAccess, \Iterator
         $entryName = $this->normalizeEntryName($entryName);
         $zipEntry = new ZipEntry($entryName);
         $fstat = fstat($stream);
+        $unixMode = $fstat !== false ? $fstat['mode'] : 0100644;
+        $length = $fstat !== false ? $fstat['size'] : 0;
 
-        if ($fstat !== false) {
-            $unixMode = $fstat['mode'];
-            $length = $fstat['size'];
+        if ($length <= 0 || !stream_get_meta_data($stream)['seekable']) {
+            // The size of pipes, sockets and compressed streams is unknown,
+            // and most of them can be read only once.
+            $stream = $this->copyStreamToTemp($stream, $entryName);
+            $length = fstat($stream)['size'];
 
-            if ($compressionMethod === null || $compressionMethod === ZipEntry::UNKNOWN) {
-                if ($length < 512) {
-                    $compressionMethod = ZipCompressionMethod::STORED;
-                } else {
-                    rewind($stream);
-                    $bufferContents = stream_get_contents($stream, min(1024, $length));
-                    rewind($stream);
-                    $mimeType = FilesUtil::getMimeTypeFromString($bufferContents);
-                    $compressionMethod = FilesUtil::isBadCompressionMimeType($mimeType)
-                        ? ZipCompressionMethod::STORED
-                        : ZipCompressionMethod::DEFLATED;
-                }
-                $zipEntry->setUncompressedSize($length);
+            if (($unixMode & UnixStat::UNX_IFMT) !== UnixStat::UNX_IFREG) {
+                $unixMode = 0100644;
             }
-        } else {
-            $unixMode = 0100644;
+        }
+        $zipEntry->setUncompressedSize($length);
 
-            if ($compressionMethod === null || $compressionMethod === ZipEntry::UNKNOWN) {
-                $compressionMethod = ZipCompressionMethod::DEFLATED;
+        if ($compressionMethod === null || $compressionMethod === ZipEntry::UNKNOWN) {
+            if ($length < 512) {
+                $compressionMethod = ZipCompressionMethod::STORED;
+            } else {
+                rewind($stream);
+                $bufferContents = stream_get_contents($stream, min(1024, $length));
+                rewind($stream);
+                $mimeType = FilesUtil::getMimeTypeFromString($bufferContents);
+                $compressionMethod = FilesUtil::isBadCompressionMimeType($mimeType)
+                    ? ZipCompressionMethod::STORED
+                    : ZipCompressionMethod::DEFLATED;
             }
         }
 
@@ -827,6 +829,42 @@ class ZipFile implements \Countable, \ArrayAccess, \Iterator
         $this->addZipEntry($zipEntry);
 
         return $this;
+    }
+
+    /**
+     * @param resource $stream
+     *
+     * @throws ZipException
+     *
+     * @return resource
+     */
+    private function copyStreamToTemp($stream, string $entryName)
+    {
+        if (stream_get_meta_data($stream)['seekable']) {
+            rewind($stream);
+        }
+
+        $tempStream = fopen('php://temp', 'w+b');
+        $emptyReads = 0;
+
+        while (!feof($stream)) {
+            $buffer = fread($stream, 8192);
+
+            // a non-blocking stream must not be polled forever
+            if ($buffer === false || ($buffer === '' && !feof($stream) && ++$emptyReads >= 100)) {
+                fclose($tempStream);
+
+                throw new ZipException(\sprintf('Cannot read the whole stream for entry "%s".', $entryName));
+            }
+
+            if ($buffer !== '') {
+                $emptyReads = 0;
+                fwrite($tempStream, $buffer);
+            }
+        }
+        rewind($tempStream);
+
+        return $tempStream;
     }
 
     /**

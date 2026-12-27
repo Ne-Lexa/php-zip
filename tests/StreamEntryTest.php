@@ -80,6 +80,79 @@ final class StreamEntryTest extends ZipTestCase
     }
 
     /**
+     * @dataProvider provideStreams
+     *
+     * @throws ZipException
+     */
+    public function testAddFromStream(string $type, ?int $compressionMethod): void
+    {
+        $contents = str_repeat("line of text\n", 3000);
+        self::assertTrue(mkdir($this->outputDirname, 0755, true));
+        $filename = $this->outputDirname . '/contents';
+
+        if ($type === 'gzip') {
+            file_put_contents($filename, gzencode($contents));
+            $stream = fopen('compress.zlib://' . $filename, 'rb');
+        } else {
+            file_put_contents($filename, $contents);
+            $stream = $type === 'pipe'
+                ? popen(escapeshellarg(\PHP_BINARY) . ' -r ' . escapeshellarg('readfile($argv[1]);') . ' ' . escapeshellarg($filename), 'r')
+                : fopen($filename, 'rb');
+        }
+
+        $zipFile = new ZipFile();
+        $zipFile->addFromStream($stream, 'entry', $compressionMethod);
+        $entry = $zipFile->getEntry('entry');
+        self::assertSame($compressionMethod ?? ZipCompressionMethod::DEFLATED, $entry->getCompressionMethod());
+        self::assertSame(\strlen($contents), $entry->getUncompressedSize());
+        self::assertSame(0100000, $entry->getUnixMode() & 0170000);
+
+        // a stream that cannot be rewound must survive several saves
+        $zipFile->outputAsString();
+        self::assertSame($contents, $this->saveAndRead($zipFile));
+    }
+
+    /**
+     * @return \Generator<string, array{string, int|null}>
+     */
+    public function provideStreams(): \Generator
+    {
+        foreach (['file', 'gzip', 'pipe'] as $type) {
+            yield $type . ', auto' => [$type, null];
+            yield $type . ', stored' => [$type, ZipCompressionMethod::STORED];
+            yield $type . ', deflated' => [$type, ZipCompressionMethod::DEFLATED];
+        }
+    }
+
+    /**
+     * @throws ZipException
+     */
+    public function testAddFromEmptyStream(): void
+    {
+        $zipFile = new ZipFile();
+        $zipFile->addFromStream(fopen('php://temp', 'w+b'), 'entry', ZipCompressionMethod::DEFLATED);
+        self::assertSame('', $this->saveAndRead($zipFile));
+    }
+
+    /**
+     * @throws ZipException
+     */
+    public function testAddFromStreamWithoutData(): void
+    {
+        [$stream, $peer] = stream_socket_pair(
+            \DIRECTORY_SEPARATOR === '\\' ? \STREAM_PF_INET : \STREAM_PF_UNIX,
+            \STREAM_SOCK_STREAM,
+            0
+        );
+        stream_set_blocking($stream, false);
+        fwrite($peer, 'a part of the contents');
+
+        $this->expectException(ZipException::class);
+        $this->expectExceptionMessage('Cannot read the whole stream for entry "entry".');
+        (new ZipFile())->addFromStream($stream, 'entry');
+    }
+
+    /**
      * @throws ZipException
      */
     private function saveAndRead(ZipFile $zipFile): string
