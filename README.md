@@ -379,6 +379,7 @@ $zipFile->addFromString($entryName, $contents, \PhpZip\Constants\ZipCompressionM
 $zipFile->addFromString($entryName, $contents, \PhpZip\Constants\ZipCompressionMethod::DEFLATED); // Deflate compression
 $zipFile->addFromString($entryName, $contents, \PhpZip\Constants\ZipCompressionMethod::BZIP2); // BZIP2 compression
 ```
+If the method is not specified, it is chosen by the MIME type of the contents. This takes most of the time when many small files are added, so specify the method in this case: 5000 files of 700 bytes are added in 0.02 s instead of 1.7 s.
 ##### ZipFile::addFromStream
 Adds an entry from the stream to the ZIP archive.
 ```php
