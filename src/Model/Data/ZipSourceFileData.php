@@ -71,6 +71,17 @@ class ZipSourceFileData implements ZipData
     }
 
     /**
+     * Returns whether the uncompressed data is taken from the stream returned by
+     * {@see ZipSourceFileData::getDataAsStream()} and not from the archive.
+     *
+     * @internal
+     */
+    public function hasOpenedStream(): bool
+    {
+        return \is_resource($this->stream);
+    }
+
+    /**
      * @throws ZipException
      *
      * @return resource returns stream data

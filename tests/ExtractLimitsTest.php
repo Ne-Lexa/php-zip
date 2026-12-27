@@ -202,6 +202,51 @@ final class ExtractLimitsTest extends ZipTestCase
     }
 
     /**
+     * The stream of an entry is writable, and its data is used for extraction.
+     *
+     * @dataProvider provideChangedStreams
+     *
+     * @throws ZipException
+     */
+    public function testStreamOfOpenedArchiveHasGrown(int $mode, string $addition, bool $isExtracted): void
+    {
+        self::assertTrue(mkdir($this->outputDirname, 0755, true));
+        $zipFile = new ZipFile();
+        $zipFile->addFromString('a', '12345');
+        $zipFile->getEntry('a')->setUnixMode($mode);
+        $zipFile->openFromString($zipFile->outputAsString());
+
+        $stream = $zipFile->getEntryStream('a');
+        fseek($stream, 0, \SEEK_END);
+        fwrite($stream, $addition);
+        fclose($stream);
+
+        try {
+            $zipFile->extractTo($this->outputDirname, null, [ZipOptions::MAX_EXTRACTED_SIZE => 5]);
+            self::assertTrue($isExtracted, 'The limit is ignored');
+            self::assertStringEqualsFile($this->outputDirname . '/a', '12345');
+        } catch (ZipException $e) {
+            self::assertFalse($isExtracted, $e->getMessage());
+            self::assertSame(['.', '..'], scandir($this->outputDirname));
+        }
+    }
+
+    /**
+     * @return array<string, array{int, string, bool}>
+     */
+    public function provideChangedStreams(): array
+    {
+        return [
+            'file, not changed' => [0100644, '', true],
+            'file, one more byte' => [0100644, '6', false],
+            'file, much more data' => [0100644, str_repeat('6', 100000), false],
+            'symlink, not changed' => [0120777, '', true],
+            'symlink, one more byte' => [0120777, '6', false],
+            'symlink, much more data' => [0120777, str_repeat('6', 100000), false],
+        ];
+    }
+
+    /**
      * All blocks of a small BZIP2 entry must not be decompressed at once.
      *
      * @dataProvider provideBzip2Sources

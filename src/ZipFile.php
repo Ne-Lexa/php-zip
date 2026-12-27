@@ -426,8 +426,13 @@ class ZipFile implements \Countable, \ArrayAccess, \Iterator
                 continue;
             }
 
+            // The reader does not exceed the declared size, but any stream that is
+            // available to an application may have been changed.
+            $mustCheckSize = $isSizeLimited
+                && (!$zipData instanceof ZipSourceFileData || $zipData->hasOpenedStream());
+
             if ($entry->isUnixSymlink()) {
-                if ($isSizeLimited && !$zipData instanceof ZipSourceFileData) {
+                if ($mustCheckSize) {
                     $targetStream = fopen('php://temp', 'w+b');
                     self::copyDataOfExpectedSize($entry, $zipData, $targetStream);
                     rewind($targetStream);
@@ -462,7 +467,7 @@ class ZipFile implements \Countable, \ArrayAccess, \Iterator
             }
 
             try {
-                if ($isSizeLimited && !$zipData instanceof ZipSourceFileData) {
+                if ($mustCheckSize) {
                     self::copyDataOfExpectedSize($entry, $zipData, $handle);
                 } else {
                     $zipData->copyDataToStream($handle);
@@ -568,8 +573,8 @@ class ZipFile implements \Countable, \ArrayAccess, \Iterator
     }
 
     /**
-     * Copies new data that is not saved yet. Its stream or file may have grown
-     * since it was added.
+     * Copies data from a stream or a file that may have grown since the size of
+     * the entry was determined.
      *
      * @param resource $outStream
      *
@@ -590,7 +595,7 @@ class ZipFile implements \Countable, \ArrayAccess, \Iterator
 
         if ((string) fread($stream, 1) !== '') {
             throw new ZipException(
-                \sprintf('The size of entry "%s" has increased since it was added.', $entry->getName())
+                \sprintf('The size of entry "%s" has increased.', $entry->getName())
             );
         }
     }
