@@ -180,7 +180,8 @@ final class PkwareEncryptionTest extends ZipTestCase
                 ? ' -P ' . escapeshellarg($password)
                 : ' -mem=ZipCrypto -p' . escapeshellarg($password);
         }
-        $command = 'cd ' . escapeshellarg($this->outputDirname) . ' && ' . $command
+        // the temporary directory may be on another drive in Windows
+        $command = (\DIRECTORY_SEPARATOR === '\\' ? 'cd /d ' : 'cd ') . escapeshellarg($this->outputDirname) . ' && ' . $command
             . ' ' . escapeshellarg($this->outputFilename) . ' big.txt small.txt 2>&1';
         exec($command, $output, $returnCode);
         self::assertSame(0, $returnCode, implode(\PHP_EOL, $output));
