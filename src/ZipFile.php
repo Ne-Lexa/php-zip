@@ -1534,7 +1534,17 @@ class ZipFile implements \Countable, \ArrayAccess, \Iterator
         } finally {
             restore_error_handler();
         }
-        $this->saveAsStream($handle);
+
+        try {
+            $this->saveAsStream($handle);
+        } catch (\Throwable $e) {
+            if (\is_resource($handle)) {
+                fclose($handle);
+            }
+            unlink($tempFilename);
+
+            throw $e;
+        }
 
         $reopen = false;
 
