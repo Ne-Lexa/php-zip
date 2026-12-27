@@ -70,6 +70,12 @@ class ZipReader
     protected array $options;
 
     /**
+     * @var int length of the data before the archive that is not included in its
+     *          offsets, e.g. of the program in a self-extracting archive
+     */
+    private int $startOffset = 0;
+
+    /**
      * @param resource $inStream
      */
     public function __construct($inStream, array $options = [])
@@ -235,7 +241,37 @@ class ZipReader
             );
         }
 
+        $this->detectStartOffset($endCentralDirectory, $positionECD);
+
         return $endCentralDirectory;
+    }
+
+    /**
+     * The central directory ends where the end record starts. If it is not at the
+     * declared offset, but it is right before the end record, then there is other
+     * data before the archive, and all offsets are relative to the end of it.
+     */
+    private function detectStartOffset(EndOfCentralDirectory $endCD, int $positionECD): void
+    {
+        $position = $positionECD - $endCD->getCdSize();
+
+        if (
+            $endCD->getEntryCount() > 0
+            && $endCD->getCdOffset() >= 0
+            && $position > $endCD->getCdOffset()
+            && !$this->hasSignature($endCD->getCdOffset(), ZipConstants::CENTRAL_FILE_HEADER)
+            && $this->hasSignature($position, ZipConstants::CENTRAL_FILE_HEADER)
+        ) {
+            $this->startOffset = $position - $endCD->getCdOffset();
+        }
+    }
+
+    private function hasSignature(int $position, int $signature): bool
+    {
+        return $position >= 0
+            && $position <= $this->size - 4
+            && fseek($this->inStream, $position) === 0
+            && $this->readSourceData(4) === pack('V', $signature);
     }
 
     protected function findEndOfCentralDirectory(): bool
@@ -292,6 +328,21 @@ class ZipReader
 
         if ($diskNo !== 0 || $totalDisks > 1) {
             throw new ZipException('ZIP file spanning/splitting is not supported!');
+        }
+
+        // The record is right before the locator. The declared position differs if
+        // there is other data before the archive.
+        $actualPosition = ftell($this->inStream)
+            - ZipConstants::ZIP64_END_CD_LOC_LEN
+            - ZipConstants::ZIP64_END_OF_CD_LEN;
+
+        if (
+            $zip64ECDPos >= 0
+            && $actualPosition > $zip64ECDPos
+            && !$this->hasSignature($zip64ECDPos, ZipConstants::ZIP64_END_CD)
+            && $this->hasSignature($actualPosition, ZipConstants::ZIP64_END_CD)
+        ) {
+            return $actualPosition;
         }
 
         return $zip64ECDPos;
@@ -388,7 +439,7 @@ class ZipReader
         if ($endCD->getCdSize() < 0) {
             throw new ZipException('Corrupt zip file. Invalid size of the central directory.');
         }
-        $this->seekTo($endCD->getCdOffset());
+        $this->seekTo($this->startOffset + $endCD->getCdOffset());
 
         if (!($cdStream = fopen('php://temp', 'w+b'))) {
             // @codeCoverageIgnoreStart
@@ -558,6 +609,10 @@ class ZipReader
 
         if ($diskNumberStart === 0xFFFF && ($extraZip64 === null || $extraZip64->getDiskStart() !== 0)) {
             throw new ZipException('ZIP file spanning/splitting is not supported!');
+        }
+
+        if ($this->startOffset > 0) {
+            $zipEntry->setLocalHeaderOffset($this->startOffset + $zipEntry->getLocalHeaderOffset());
         }
 
         $this->loadLocalExtraFields($zipEntry);
