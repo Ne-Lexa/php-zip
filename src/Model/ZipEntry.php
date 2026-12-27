@@ -29,6 +29,7 @@ use PhpZip\Model\Extra\Fields\AsiExtraField;
 use PhpZip\Model\Extra\Fields\ExtendedTimestampExtraField;
 use PhpZip\Model\Extra\Fields\NtfsExtraField;
 use PhpZip\Model\Extra\Fields\OldUnixExtraField;
+use PhpZip\Model\Extra\Fields\UnicodeCommentExtraField;
 use PhpZip\Model\Extra\Fields\UnicodePathExtraField;
 use PhpZip\Model\Extra\Fields\WinZipAesExtraField;
 use PhpZip\Model\Extra\ZipExtraField;
@@ -268,8 +269,33 @@ class ZipEntry
         $this->setName($unicodePath);
         $this->externalAttributes = $externalAttributes;
 
+        // The name is not limited to the old charset anymore, so the comment
+        // is written in UTF-8 too.
+        if (!StringUtil::isASCII($this->getComment())) {
+            $this->enableUtf8Name(true);
+        }
+
         // The checksum in the extra field refers to the replaced name.
         $this->removeExtraField(UnicodePathExtraField::HEADER_ID);
+    }
+
+    /**
+     * Replaces the raw comment with the value of the Info-ZIP Unicode Comment extra field.
+     *
+     * @internal
+     */
+    public function applyUnicodeComment(string $unicodeComment): void
+    {
+        // Both the name and the comment are written in UTF-8.
+        $this->setCharset(null);
+        $this->setComment($unicodeComment);
+
+        if (!StringUtil::isASCII($this->name)) {
+            $this->enableUtf8Name(true);
+        }
+
+        // The checksum in the extra field refers to the replaced comment.
+        $this->removeExtraField(UnicodeCommentExtraField::HEADER_ID);
     }
 
     /**

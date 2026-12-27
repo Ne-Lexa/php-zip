@@ -13,8 +13,11 @@ namespace PhpZip\Tests;
 
 use PhpZip\Constants\ZipCompressionMethod;
 use PhpZip\Constants\ZipEncryptionMethod;
+use PhpZip\Constants\ZipOptions;
 use PhpZip\Exception\ZipException;
 use PhpZip\Model\Extra\Fields\ExtendedTimestampExtraField;
+use PhpZip\Model\Extra\Fields\UnicodeCommentExtraField;
+use PhpZip\Model\Extra\Fields\UnicodePathExtraField;
 use PhpZip\Model\Extra\Fields\Zip64ExtraField;
 use PhpZip\ZipFile;
 
@@ -231,6 +234,78 @@ final class ZipFormatTest extends ZipTestCase
         self::assertSame(['-', 'b.txt'], $zipFile->getListFiles());
         self::assertSame('input', $zipFile['-']);
         self::assertSame('B', $zipFile['b.txt']);
+        $zipFile->close();
+    }
+
+    /**
+     * The checksums refer to the raw values, before they are decoded.
+     *
+     * @dataProvider provideUnicodeExtraFields
+     */
+    public function testUnicodeExtraFields(
+        string $name,
+        string $comment,
+        string $extra,
+        ?string $charset,
+        string $expectedName,
+        string $expectedComment
+    ): void {
+        $data = self::buildArchive([
+            ['name' => $name, 'comment' => $comment, 'extra' => $extra, 'data' => 'A'],
+        ]);
+        $options = $charset === null ? [] : [ZipOptions::CHARSET => $charset];
+
+        $zipFile = new ZipFile();
+        $zipFile->openFromString($data, $options);
+        self::assertSame([$expectedName], $zipFile->getListFiles());
+        self::assertSame($expectedComment, $zipFile->getEntryComment($expectedName));
+        $saved = $zipFile->outputAsString();
+        $zipFile->close();
+
+        // the charset is not needed anymore
+        $zipFile->openFromString($saved);
+        self::assertSame([$expectedName], $zipFile->getListFiles());
+        self::assertSame($expectedComment, $zipFile->getEntryComment($expectedName));
+        self::assertTrue($zipFile->getEntry($expectedName)->isUtf8Flag());
+        self::assertSame('A', $zipFile[$expectedName]);
+        $zipFile->close();
+    }
+
+    /**
+     * @return \Generator<string, array{string, string, string, string|null, string, string}>
+     */
+    public function provideUnicodeExtraFields(): \Generator
+    {
+        $field = static fn (int $headerId, string $raw, string $value): string => pack(
+            'vvCV',
+            $headerId,
+            5 + \strlen($value),
+            1,
+            crc32($raw)
+        ) . $value;
+        // "Файл.txt" and "Текст" in CP866
+        $name = "\x94\xa0\xa9\xab.txt";
+        $comment = "\x92\xa5\xaa\xe1\xe2";
+        $path = $field(UnicodePathExtraField::HEADER_ID, $name, '文件.txt');
+        $text = $field(UnicodeCommentExtraField::HEADER_ID, $comment, '註釋');
+
+        yield 'comment' => ['a.txt', $comment, $text, null, 'a.txt', '註釋'];
+        yield 'comment with charset' => [$name, $comment, $text, 'CP866', 'Файл.txt', '註釋'];
+        yield 'path with charset' => [$name, $comment, $path, 'CP866', '文件.txt', 'Текст'];
+        yield 'both' => [$name, $comment, $path . $text, 'CP866', '文件.txt', '註釋'];
+        yield 'path with a leading slash' => [
+            '/a.txt', '', $field(UnicodePathExtraField::HEADER_ID, '/a.txt', '/файл.txt'), null, 'файл.txt', '',
+        ];
+    }
+
+    public function testOutdatedUnicodeComment(): void
+    {
+        $value = 'old';
+        $extra = pack('vvCV', UnicodeCommentExtraField::HEADER_ID, 5 + \strlen($value), 1, crc32('other')) . $value;
+
+        $zipFile = new ZipFile();
+        $zipFile->openFromString(self::buildArchive([['name' => 'a.txt', 'comment' => 'new', 'extra' => $extra]]));
+        self::assertSame('new', $zipFile->getEntryComment('a.txt'));
         $zipFile->close();
     }
 

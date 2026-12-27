@@ -27,6 +27,7 @@ use PhpZip\IO\Filter\Cipher\WinZipAes\WinZipAesDecryptionStreamFilter;
 use PhpZip\Model\Data\ZipSourceFileData;
 use PhpZip\Model\EndOfCentralDirectory;
 use PhpZip\Model\Extra\ExtraFieldsCollection;
+use PhpZip\Model\Extra\Fields\UnicodeCommentExtraField;
 use PhpZip\Model\Extra\Fields\UnicodePathExtraField;
 use PhpZip\Model\Extra\Fields\UnrecognizedExtraField;
 use PhpZip\Model\Extra\Fields\WinZipAesExtraField;
@@ -389,28 +390,7 @@ class ZipReader
         for ($numEntries = $endCD->getEntryCount(); $numEntries > 0; $numEntries--) {
             $zipEntry = $this->readZipEntry($cdStream);
 
-            $entryName = $zipEntry->getName();
-
-            /** @var UnicodePathExtraField|null $unicodePathExtraField */
-            $unicodePathExtraField = $zipEntry->getExtraField(UnicodePathExtraField::HEADER_ID);
-
-            if ($unicodePathExtraField !== null && $unicodePathExtraField->getCrc32() === crc32($entryName)) {
-                $unicodePath = ltrim(str_replace('\\', '/', $unicodePathExtraField->getUnicodeValue()), '/');
-
-                if (
-                    $unicodePath !== ''
-                    && substr_count($entryName, '/') === substr_count($unicodePath, '/')
-                    // a file must not become a directory and vice versa
-                    && $zipEntry->isDirectory() === (substr($unicodePath, -1) === '/')
-                ) {
-                    // The entry name and the container key must match, otherwise the name
-                    // checked by an application differs from the name used by extractTo().
-                    $zipEntry->applyUnicodePath($unicodePath);
-                    $entryName = $zipEntry->getName();
-                }
-            }
-
-            $entries[$entryName] = $zipEntry;
+            $entries[$zipEntry->getName()] = $zipEntry;
         }
 
         return $entries;
@@ -498,6 +478,10 @@ class ZipReader
             $comment = fread($stream, $fileCommentLength);
         }
 
+        // the checksums in the Unicode extra fields refer to the raw values
+        $nameCrc32 = crc32($name);
+        $commentCrc32 = crc32((string) $comment);
+
         // decode code page names
         $fallbackCharset = null;
 
@@ -562,8 +546,42 @@ class ZipReader
         $this->loadLocalExtraFields($zipEntry);
         $this->handleExtraEncryptionFields($zipEntry);
         $this->handleExtraFields($zipEntry);
+        $this->applyUnicodeExtraFields($zipEntry, $nameCrc32, $commentCrc32);
 
         return $zipEntry;
+    }
+
+    /**
+     * Applies the Info-ZIP Unicode Path and Unicode Comment extra fields. They
+     * must be ignored if the name or the comment was changed after they were
+     * created, see sections 4.6.8 and 4.6.9.
+     */
+    private function applyUnicodeExtraFields(ZipEntry $zipEntry, int $nameCrc32, int $commentCrc32): void
+    {
+        /** @var UnicodePathExtraField|null $pathField */
+        $pathField = $zipEntry->getExtraField(UnicodePathExtraField::HEADER_ID);
+
+        if ($pathField !== null && $pathField->getCrc32() === $nameCrc32) {
+            $unicodePath = ltrim(str_replace('\\', '/', $pathField->getUnicodeValue()), '/');
+
+            if (
+                $unicodePath !== ''
+                && substr_count($zipEntry->getName(), '/') === substr_count($unicodePath, '/')
+                // a file must not become a directory and vice versa
+                && $zipEntry->isDirectory() === (substr($unicodePath, -1) === '/')
+            ) {
+                // The entry name and the container key must match, otherwise the name
+                // checked by an application differs from the name used by extractTo().
+                $zipEntry->applyUnicodePath($unicodePath);
+            }
+        }
+
+        /** @var UnicodeCommentExtraField|null $commentField */
+        $commentField = $zipEntry->getExtraField(UnicodeCommentExtraField::HEADER_ID);
+
+        if ($commentField !== null && $commentField->getCrc32() === $commentCrc32) {
+            $zipEntry->applyUnicodeComment($commentField->getUnicodeValue());
+        }
     }
 
     protected function parseExtraFields(string $buffer, ZipEntry $zipEntry, bool $local = false): ExtraFieldsCollection
