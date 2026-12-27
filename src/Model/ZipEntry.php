@@ -250,6 +250,12 @@ class ZipEntry
         $newEntry = clone $this;
         $newEntry->setName($newName);
 
+        // The attributes contain the type and the permissions, they are reset
+        // only when a file becomes a directory or vice versa.
+        if ($newEntry->isDirectory === $this->isDirectory) {
+            $newEntry->externalAttributes = $this->externalAttributes;
+        }
+
         $newEntry->removeExtraField(UnicodePathExtraField::HEADER_ID);
 
         return $newEntry;
