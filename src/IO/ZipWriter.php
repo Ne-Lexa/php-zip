@@ -32,6 +32,9 @@ class ZipWriter
     /** @var int Chunk read size */
     public const CHUNK_SIZE = 8192;
 
+    /** @var int limit of successive reads that return nothing before the end of a stream */
+    private const MAX_EMPTY_READS = 100;
+
     protected ZipContainer $zipContainer;
 
     public function __construct(ZipContainer $container)
@@ -301,11 +304,11 @@ class ZipWriter
         if ($entry->isEncrypted()) {
             if ($compressionMethod === ZipCompressionMethod::STORED) {
                 $contextFilter = $this->appendEncryptionFilter($outStream, $entry, $uncompressedSize);
-                $checksum = $this->writeAndCountChecksum($entryStream, $outStream, $uncompressedSize);
+                $checksum = $this->writeAndCountChecksum($entryStream, $outStream, $uncompressedSize, $entry);
             } else {
                 $compressStream = fopen('php://temp', 'w+b');
                 $contextFilter = $this->appendCompressionFilter($compressStream, $entry);
-                $checksum = $this->writeAndCountChecksum($entryStream, $compressStream, $uncompressedSize);
+                $checksum = $this->writeAndCountChecksum($entryStream, $compressStream, $uncompressedSize, $entry);
 
                 if ($contextFilter !== null) {
                     stream_filter_remove($contextFilter);
@@ -321,7 +324,7 @@ class ZipWriter
             }
         } else {
             $contextFilter = $this->appendCompressionFilter($outStream, $entry);
-            $checksum = $this->writeAndCountChecksum($entryStream, $outStream, $uncompressedSize);
+            $checksum = $this->writeAndCountChecksum($entryStream, $outStream, $uncompressedSize, $entry);
         }
 
         if ($contextFilter !== null) {
@@ -407,21 +410,58 @@ class ZipWriter
     /**
      * @param resource $inStream
      * @param resource $outStream
+     *
+     * @throws ZipException if the stream contains less data than expected
      */
-    private function writeAndCountChecksum($inStream, $outStream, int $size): int
+    private function writeAndCountChecksum($inStream, $outStream, int $size, ZipEntry $entry): int
     {
         $contextHash = hash_init('crc32b');
         $offset = 0;
 
         while ($offset < $size) {
-            $read = min(self::CHUNK_SIZE, $size - $offset);
-            $buffer = fread($inStream, $read);
+            $buffer = $this->readChunk($inStream, min(self::CHUNK_SIZE, $size - $offset));
+
+            if ($buffer === '') {
+                throw new ZipException(
+                    \sprintf(
+                        'Unexpected end of data for entry "%s": read %d of %d bytes.',
+                        $entry->getName(),
+                        $offset,
+                        $size
+                    )
+                );
+            }
             fwrite($outStream, $buffer);
             hash_update($contextHash, $buffer);
-            $offset += $read;
+            $offset += \strlen($buffer);
         }
 
         return (int) hexdec(hash_final($contextHash));
+    }
+
+    /**
+     * Reads a chunk of the given length, it is shorter only at the end of
+     * the stream. The encryption filter for WinZip AES needs whole blocks,
+     * but a stream may return less data than requested.
+     *
+     * @param resource $stream
+     */
+    private function readChunk($stream, int $length): string
+    {
+        $chunk = '';
+        $emptyReads = 0;
+
+        while (\strlen($chunk) < $length && $emptyReads < self::MAX_EMPTY_READS) {
+            $buffer = fread($stream, $length - \strlen($chunk));
+
+            if ($buffer === false || ($buffer === '' && feof($stream))) {
+                break;
+            }
+            $emptyReads = $buffer === '' ? $emptyReads + 1 : 0;
+            $chunk .= $buffer;
+        }
+
+        return $chunk;
     }
 
     /**
