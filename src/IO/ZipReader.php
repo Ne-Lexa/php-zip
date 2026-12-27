@@ -726,6 +726,8 @@ class ZipReader
         $filterParams = ['entry' => $entry];
 
         $skipCheckCrc = false;
+        $isAuthenticated = false;
+        $winZipAesExtra = null;
         $isEncrypted = $entry->isEncrypted();
 
         if ($isEncrypted) {
@@ -752,6 +754,7 @@ class ZipReader
                 }
 
                 $filterParams['context'] = $this->authenticateWinZipAesEntry($zipFileData, $winZipAesExtra);
+                $isAuthenticated = $filterParams['context'] !== null;
                 fseek($this->inStream, $zipFileData->getOffset());
             } else {
                 PKDecryptionStreamFilter::register();
@@ -775,6 +778,18 @@ class ZipReader
         rewind($this->inStream);
         fseek($this->inStream, $pos);
 
+        $inStream = $this->inStream;
+
+        if ($isAuthenticated && $winZipAesExtra !== null) {
+            // The end of the data must be visible to find out whether the
+            // declared size is right, see below.
+            try {
+                $inStream = $this->copyDecryptedDataToTemp($zipFileData, $winZipAesExtra);
+            } finally {
+                stream_filter_remove(array_pop($filters));
+            }
+        }
+
         $contextDecompress = null;
         switch ($compressionMethod) {
             case ZipCompressionMethod::STORED:
@@ -783,7 +798,7 @@ class ZipReader
 
             case ZipCompressionMethod::DEFLATED:
                 if (!($contextDecompress = stream_filter_append(
-                    $this->inStream,
+                    $inStream,
                     'zlib.inflate',
                     \STREAM_FILTER_READ
                 ))) {
@@ -795,7 +810,7 @@ class ZipReader
 
             case ZipCompressionMethod::BZIP2:
                 if (!($contextDecompress = stream_filter_append(
-                    $this->inStream,
+                    $inStream,
                     'bzip2.decompress',
                     \STREAM_FILTER_READ
                 ))) {
@@ -844,7 +859,7 @@ class ZipReader
             $emptyReads = 0;
 
             while ($offset < $limit) {
-                $buffer = fread($this->inStream, min($chunkSize, $limit - $offset));
+                $buffer = fread($inStream, min($chunkSize, $limit - $offset));
 
                 if ($buffer === false) {
                     throw new ZipException(\sprintf('Error reading the contents of entry "%s".', $entry->getName()));
@@ -853,7 +868,7 @@ class ZipReader
                 if ($buffer === '') {
                     // A stream wrapper may return nothing before the end of
                     // the stream, but it must not be polled forever.
-                    if (feof($this->inStream) || ++$emptyReads >= self::MAX_EMPTY_READS) {
+                    if (feof($inStream) || ++$emptyReads >= self::MAX_EMPTY_READS) {
                         throw new ZipException(
                             \sprintf(
                                 'Unexpected end of data in entry "%s": read %d of %d bytes.',
@@ -875,6 +890,18 @@ class ZipReader
                 }
                 // The stream may return less data than requested.
                 $offset += \strlen($buffer);
+            }
+
+            // The size and the CRC of a WinZip AES entry are not authenticated.
+            // A smaller size must not cut the contents silently.
+            if ($isAuthenticated && (string) fread($inStream, 1) !== '') {
+                throw new ZipException(
+                    \sprintf(
+                        'The entry "%s" contains more data than the declared %d bytes.',
+                        $entry->getName(),
+                        $limit
+                    )
+                );
             }
 
             if ($contextHash !== null) {
@@ -949,6 +976,38 @@ class ZipReader
         throw new ZipAuthenticationException(
             \sprintf('The WinZip AES authentication code of entry "%s" is missing or truncated.', $entry->getName())
         );
+    }
+
+    /**
+     * Copies the decrypted, but still compressed data of an authenticated
+     * entry. The decryption filter must be already applied.
+     *
+     * @throws ZipException
+     *
+     * @return resource
+     */
+    private function copyDecryptedDataToTemp(ZipSourceFileData $zipFileData, WinZipAesExtraField $winZipAesExtra)
+    {
+        $remaining = $zipFileData->getSourceEntry()->getCompressedSize()
+            - $winZipAesExtra->getSaltSize()
+            - WinZipAesContext::PASSWORD_VERIFIER_SIZE
+            - WinZipAesContext::FOOTER_SIZE;
+        $tempStream = fopen('php://temp', 'w+b');
+
+        while ($remaining > 0) {
+            $data = $this->readSourceData(min(8192, $remaining));
+
+            if ($data === '') {
+                throw new ZipException(
+                    \sprintf('Unexpected end of data in entry "%s".', $zipFileData->getSourceEntry()->getName())
+                );
+            }
+            fwrite($tempStream, $data);
+            $remaining -= \strlen($data);
+        }
+        rewind($tempStream);
+
+        return $tempStream;
     }
 
     /**

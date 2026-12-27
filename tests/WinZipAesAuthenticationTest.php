@@ -146,6 +146,67 @@ final class WinZipAesAuthenticationTest extends ZipTestCase
     }
 
     /**
+     * The attacker does not have to touch the encrypted data to cut the
+     * contents, the size and the CRC are stored unencrypted. The CRC of
+     * nothing is always known.
+     *
+     * @dataProvider provideReducedSizes
+     *
+     * @throws ZipException
+     */
+    public function testReducedUncompressedSizeDoesNotCutContents(
+        int $compressionMethod,
+        int $vendorVersion,
+        int $size
+    ): void {
+        $contents = str_repeat('0123456789', 5000);
+        $archive = $this->createArchive($contents, $compressionMethod);
+        $cdPos = strpos($archive, "PK\x01\x02");
+        $crc = $vendorVersion === 2 ? 0 : crc32(substr($contents, 0, $size));
+        $archive = substr_replace($archive, pack('V', $crc), $cdPos + self::CD_CRC_POS, 4);
+        $archive = substr_replace($archive, pack('V', $size), $cdPos + self::CD_UNCOMPRESSED_SIZE_POS, 4);
+
+        // the vendor version in the extra field of the central directory
+        $archive = substr_replace(
+            $archive,
+            pack('v', $vendorVersion),
+            strpos($archive, "\x01\x99\x07\x00", $cdPos) + 4,
+            2
+        );
+
+        $this->expectException(ZipException::class);
+        $this->expectExceptionMessage('contains more data than the declared ' . $size . ' bytes');
+        $this->read($archive);
+    }
+
+    /**
+     * @return \Generator<string, array{int, int, int}>
+     */
+    public function provideReducedSizes(): \Generator
+    {
+        $compressionMethods = [
+            'stored' => ZipCompressionMethod::STORED,
+            'deflated' => ZipCompressionMethod::DEFLATED,
+        ];
+
+        if (\extension_loaded('bz2')) {
+            $compressionMethods['bzip2'] = ZipCompressionMethod::BZIP2;
+        }
+
+        foreach ($compressionMethods as $name => $compressionMethod) {
+            foreach ([1, 2] as $vendorVersion) {
+                foreach ([0, 100, 49999] as $size) {
+                    yield \sprintf('%s, AE-%d, %d bytes', $name, $vendorVersion, $size) => [
+                        $compressionMethod,
+                        $vendorVersion,
+                        $size,
+                    ];
+                }
+            }
+        }
+    }
+
+    /**
      * @return \Generator<string, array{int}>
      */
     public function provideCompressionMethods(): \Generator
