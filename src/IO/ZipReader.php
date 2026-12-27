@@ -1110,7 +1110,12 @@ class ZipReader
      */
     private static function readBytes($stream, int $length): string
     {
-        $data = self::readAvailable($stream, $length);
+        $data = $length > 0 ? (string) fread($stream, $length) : '';
+
+        if (\strlen($data) < $length) {
+            // the stream may return less data than requested
+            $data .= self::readAvailable($stream, $length - \strlen($data));
+        }
 
         if (\strlen($data) !== $length) {
             throw new ZipException('Corrupt zip file. Unexpected end of data.');
