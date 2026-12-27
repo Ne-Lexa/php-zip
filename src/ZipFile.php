@@ -1300,6 +1300,9 @@ class ZipFile implements \Countable, \ArrayAccess, \Iterator
     /**
      * Delete entries by glob pattern.
      *
+     * The pattern must match the whole entry name, case-insensitively.
+     * An asterisk also matches "/".
+     *
      * @param string $globPattern Glob pattern
      *
      * @sse https://en.wikipedia.org/wiki/Glob_(programming) Glob pattern syntax
@@ -1309,7 +1312,7 @@ class ZipFile implements \Countable, \ArrayAccess, \Iterator
         if (empty($globPattern)) {
             throw new InvalidArgumentException('The glob pattern is not specified');
         }
-        $globPattern = '~' . FilesUtil::convertGlobToRegEx($globPattern) . '~si';
+        $globPattern = '~\A(?:' . FilesUtil::convertGlobToRegEx($globPattern) . ')\z~si';
         $this->deleteFromRegex($globPattern);
 
         return $this;

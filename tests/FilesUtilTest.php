@@ -37,7 +37,10 @@ final class FilesUtilTest extends ZipTestCase
     {
         yield 'plain name' => ['a.txt', 'a\.txt'];
         yield 'wildcards' => ['a*b?.txt', 'a.*b.\.txt'];
-        yield 'leading asterisks' => ['**.{xml,json}', '\.(xml|json)'];
+        yield 'leading asterisks' => ['**.{xml,json}', '.*\.(xml|json)'];
+        yield 'trailing asterisks' => ['a.**', 'a\..*'];
+        yield 'escaped asterisk' => ['a\*', 'a\*'];
+        yield 'delimiter' => ['a~b', 'a\~b'];
         yield 'prefix before braces' => ['logs/*.{log,txt}', 'logs/.*\.(log|txt)'];
         yield 'several groups' => ['{a,b}/x.{c,d}', '(a|b)/x\.(c|d)'];
         yield 'nested groups' => ['x{a,b{c,d}}y', 'x(a|b(c|d))y'];
@@ -47,6 +50,45 @@ final class FilesUtilTest extends ZipTestCase
         yield 'escaped comma' => ['a{b\,*,c}d', 'a(b\,.*|c)d'];
         yield 'brackets' => ['file[1].txt', 'file\[1\]\.txt'];
         yield 'escaped brackets' => ['file\[1\].txt', 'file\[1\]\.txt'];
+    }
+
+    /**
+     * @dataProvider provideDeletedNames
+     *
+     * @param string[] $deleted
+     * @param string[] $kept
+     *
+     * @throws ZipException
+     */
+    public function testDeleteFromGlobMatchesWholeName(string $globPattern, array $deleted, array $kept): void
+    {
+        $zipFile = new ZipFile();
+
+        foreach (array_merge($deleted, $kept) as $name) {
+            $zipFile[$name] = 'contents';
+        }
+
+        $zipFile->deleteFromGlob($globPattern);
+        self::assertSame($kept, $zipFile->getListFiles());
+        $zipFile->close();
+    }
+
+    /**
+     * @return \Generator<string, array{string, string[], string[]}>
+     */
+    public function provideDeletedNames(): \Generator
+    {
+        yield 'directory' => [
+            'logs/*.log',
+            ['logs/a.log', 'logs/sub/b.log', 'logs/C.LOG'],
+            ['old/logs/a.log', 'logs/x.logic.php', "logs/a.log\n"],
+        ];
+        yield 'extension' => ['*.log', ['a.log', 'dir/b.log'], ['a.log.txt', 'catalog']];
+        yield 'plain name' => ['a.txt', ['a.txt'], ['a.txt.bak', 'dir/a.txt']];
+        yield 'both ends' => ['*cache*', ['cache', 'var/cache/a'], ['var/a']];
+        yield 'braces' => ['{a,b}', ['a', 'b'], ['ab', 'a.txt', 'dir/b']];
+        yield 'tilde' => ['*~', ['a.txt~', 'dir/b~'], ['a~b', 'a.txt']];
+        yield 'all' => ['*', ['a', 'dir/b'], []];
     }
 
     /**

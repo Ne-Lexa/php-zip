@@ -61,11 +61,14 @@ final class FilesUtil
 
     /**
      * Convert glob pattern to regex pattern.
+     *
+     * The result has no delimiters and no anchors. The characters "~", "%"
+     * and "@" are escaped, so they can be used as the delimiter.
      */
     public static function convertGlobToRegEx(string $globPattern): string
     {
-        // Remove beginning and ending * globs because they're useless
-        $globPattern = trim($globPattern, '*');
+        // Successive asterisks mean the same as one, but slow down the regex
+        $globPattern = preg_replace('~(?<!\\\\)\*+~', '*', $globPattern);
         $escaping = false;
         $inCurrent = 0;
         $chars = str_split($globPattern);
@@ -94,6 +97,7 @@ final class FilesUtil
                 case '$':
                 case '@':
                 case '%':
+                case '~':
                     $regexPattern .= '\\' . $currentChar;
                     $escaping = false;
                     break;
