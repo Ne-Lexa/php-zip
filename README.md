@@ -266,6 +266,15 @@ $extractOnlyFiles = [
 $zipFile = new \PhpZip\ZipFile();
 $zipFile->extractTo($toDirectory, $extractOnlyFiles);
 ```
+Limit the size and the number of extracted entries if the archive comes from an untrusted source.
+A small archive can contain a huge amount of data. There are no limits by default.
+If a limit is exceeded, `ZipException` is thrown before anything is extracted.
+```php
+$zipFile->extractTo($toDirectory, null, [
+    \PhpZip\Constants\ZipOptions::MAX_EXTRACTED_SIZE => 100 * 1024 * 1024, // bytes
+    \PhpZip\Constants\ZipOptions::MAX_EXTRACTED_ENTRIES => 1000,
+]);
+```
 #### Iterating entries
 `ZipFile` is an iterator.
 You can iterate over all entries in a `foreach` loop.

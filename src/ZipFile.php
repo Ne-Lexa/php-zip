@@ -26,6 +26,7 @@ use PhpZip\IO\ZipReader;
 use PhpZip\IO\ZipWriter;
 use PhpZip\Model\Data\ZipFileData;
 use PhpZip\Model\Data\ZipNewData;
+use PhpZip\Model\Data\ZipSourceFileData;
 use PhpZip\Model\ImmutableZipContainer;
 use PhpZip\Model\ZipContainer;
 use PhpZip\Model\ZipEntry;
@@ -333,6 +334,8 @@ class ZipFile implements \Countable, \ArrayAccess, \Iterator
 
         $defaultOptions = [
             ZipOptions::EXTRACT_SYMLINKS => false,
+            ZipOptions::MAX_EXTRACTED_SIZE => null,
+            ZipOptions::MAX_EXTRACTED_ENTRIES => null,
         ];
         /** @noinspection AdditionOperationOnArraysInspection */
         $options += $defaultOptions;
@@ -349,6 +352,12 @@ class ZipFile implements \Countable, \ArrayAccess, \Iterator
                 $zipEntries = array_intersect_key($zipEntries, array_flip($entries));
             }
         }
+
+        $this->checkExtractionLimits(
+            $zipEntries,
+            $options[ZipOptions::MAX_EXTRACTED_SIZE],
+            $options[ZipOptions::MAX_EXTRACTED_ENTRIES]
+        );
 
         if (empty($zipEntries)) {
             return $this;
@@ -479,6 +488,60 @@ class ZipFile implements \Countable, \ArrayAccess, \Iterator
         ksort($extractedEntries);
 
         return $this;
+    }
+
+    /**
+     * Checks the limits before anything is written to the disk. The declared sizes
+     * can be used, because an entry is never read beyond its declared size.
+     *
+     * @param ZipEntry[] $zipEntries
+     * @param mixed      $maxSize
+     * @param mixed      $maxEntries
+     *
+     * @throws ZipException if a limit is exceeded
+     */
+    private function checkExtractionLimits(array $zipEntries, $maxSize, $maxEntries): void
+    {
+        foreach ([
+            ZipOptions::MAX_EXTRACTED_SIZE => $maxSize,
+            ZipOptions::MAX_EXTRACTED_ENTRIES => $maxEntries,
+        ] as $option => $limit) {
+            if ($limit !== null && (!\is_int($limit) || $limit < 0)) {
+                throw new InvalidArgumentException(
+                    \sprintf('The option "%s" must be a non-negative integer or null.', $option)
+                );
+            }
+        }
+
+        if ($maxEntries !== null && \count($zipEntries) > $maxEntries) {
+            throw new ZipException(
+                \sprintf('The number of entries %d exceeds the limit of %d.', \count($zipEntries), $maxEntries)
+            );
+        }
+
+        if ($maxSize === null) {
+            return;
+        }
+
+        $remaining = $maxSize;
+
+        foreach ($zipEntries as $entry) {
+            if ($entry->isDirectory()) {
+                continue;
+            }
+            $data = $entry->getData();
+            $size = $data instanceof ZipSourceFileData
+                ? $data->getUncompressedSize()
+                : max(0, $entry->getUncompressedSize());
+
+            // compare with the rest, because the sum of the sizes may overflow
+            if ($size > $remaining) {
+                throw new ZipException(
+                    \sprintf('The size of the extracted entries exceeds the limit of %d bytes.', $maxSize)
+                );
+            }
+            $remaining -= $size;
+        }
     }
 
     /**

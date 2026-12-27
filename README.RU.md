@@ -258,6 +258,15 @@ $extractOnlyFiles = [
 $zipFile = new \PhpZip\ZipFile();
 $zipFile->extractTo($toDirectory, $extractOnlyFiles);
 ```
+Если архив получен из ненадёжного источника, ограничьте размер и количество извлекаемых записей.
+Маленький архив может содержать огромный объём данных. По умолчанию ограничений нет.
+При превышении лимита выбрасывается `ZipException`, и ничего не извлекается.
+```php
+$zipFile->extractTo($toDirectory, null, [
+    \PhpZip\Constants\ZipOptions::MAX_EXTRACTED_SIZE => 100 * 1024 * 1024, // bytes
+    \PhpZip\Constants\ZipOptions::MAX_EXTRACTED_ENTRIES => 1000,
+]);
+```
 #### Перебор записей/Итератор
 `ZipFile` является итератором.
 Можно перебрать все записи, через цикл `foreach`.

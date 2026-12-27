@@ -1,0 +1,160 @@
+<?php
+
+declare(strict_types=1);
+
+/*
+ * This file is part of the nelexa/zip package.
+ * (c) Ne-Lexa <https://github.com/Ne-Lexa/php-zip>
+ * For the full copyright and license information, please view the LICENSE
+ * file that was distributed with this source code.
+ */
+
+namespace PhpZip\Tests;
+
+use PhpZip\Constants\ZipOptions;
+use PhpZip\Exception\InvalidArgumentException;
+use PhpZip\Exception\ZipException;
+use PhpZip\Tests\Internal\RawZipBuilder;
+use PhpZip\ZipFile;
+
+/**
+ * @internal
+ *
+ * @small
+ */
+final class ExtractLimitsTest extends ZipTestCase
+{
+    /**
+     * @dataProvider provideAllowed
+     *
+     * @throws ZipException
+     */
+    public function testWithinLimits(array $options, ?array $entries = null): void
+    {
+        self::assertTrue(mkdir($this->outputDirname, 0755, true));
+        $zipFile = $this->createZipFile();
+        $zipFile->extractTo($this->outputDirname, $entries, $options);
+
+        self::assertStringEqualsFile($this->outputDirname . '/dir/a.txt', '12345');
+    }
+
+    /**
+     * @return \Generator<string, array>
+     */
+    public function provideAllowed(): \Generator
+    {
+        yield 'no limits' => [[]];
+        yield 'null' => [[ZipOptions::MAX_EXTRACTED_SIZE => null, ZipOptions::MAX_EXTRACTED_ENTRIES => null]];
+        yield 'exact limits' => [[ZipOptions::MAX_EXTRACTED_SIZE => 8, ZipOptions::MAX_EXTRACTED_ENTRIES => 3]];
+        yield 'only selected entries are counted' => [
+            [ZipOptions::MAX_EXTRACTED_SIZE => 5, ZipOptions::MAX_EXTRACTED_ENTRIES => 1],
+            ['dir/a.txt'],
+        ];
+    }
+
+    /**
+     * @dataProvider provideExceeded
+     */
+    public function testNothingIsExtractedWhenLimitIsExceeded(array $options, bool $saved): void
+    {
+        self::assertTrue(mkdir($this->outputDirname, 0755, true));
+        $zipFile = $this->createZipFile();
+
+        if ($saved) {
+            $zipFile->openFromString($zipFile->outputAsString());
+        }
+
+        try {
+            $zipFile->extractTo($this->outputDirname, null, $options);
+            self::fail('The limit is ignored');
+        } catch (ZipException $e) {
+            self::assertStringContainsString('exceeds the limit', $e->getMessage());
+        }
+        self::assertSame(['.', '..'], scandir($this->outputDirname));
+    }
+
+    /**
+     * @return \Generator<string, array{array, bool}>
+     */
+    public function provideExceeded(): \Generator
+    {
+        foreach ([false, true] as $saved) {
+            $suffix = $saved ? ', opened archive' : ', new archive';
+            yield 'size' . $suffix => [[ZipOptions::MAX_EXTRACTED_SIZE => 7], $saved];
+            yield 'zero size' . $suffix => [[ZipOptions::MAX_EXTRACTED_SIZE => 0], $saved];
+            yield 'entries' . $suffix => [[ZipOptions::MAX_EXTRACTED_ENTRIES => 2], $saved];
+        }
+    }
+
+    /**
+     * The sum of the declared sizes does not fit into an integer.
+     */
+    public function testHugeDeclaredSizes(): void
+    {
+        self::assertTrue(mkdir($this->outputDirname, 0755, true));
+        $zipFile = new ZipFile();
+        $zipFile->openFromString(RawZipBuilder::build([
+            ['name' => 'a', 'data' => 'a', 'size' => \PHP_INT_MAX],
+            ['name' => 'b', 'data' => 'b', 'size' => \PHP_INT_MAX],
+        ]));
+
+        $this->expectException(ZipException::class);
+        $this->expectExceptionMessage('exceeds the limit');
+        $zipFile->extractTo($this->outputDirname, null, [ZipOptions::MAX_EXTRACTED_SIZE => \PHP_INT_MAX]);
+    }
+
+    /**
+     * An entry with a false small size must not bypass the limit.
+     */
+    public function testDeclaredSizeIsSmallerThanData(): void
+    {
+        self::assertTrue(mkdir($this->outputDirname, 0755, true));
+        $zipFile = new ZipFile();
+        $zipFile->addFromString('a', str_repeat('a', 100000));
+        $zip = $zipFile->outputAsString();
+        $position = strpos($zip, "PK\1\2");
+        self::assertIsInt($position);
+        $zipFile->openFromString(substr_replace($zip, pack('V', 10), $position + 24, 4));
+
+        try {
+            $zipFile->extractTo($this->outputDirname, null, [ZipOptions::MAX_EXTRACTED_SIZE => 10]);
+            self::fail('The wrong size is ignored');
+        } catch (ZipException $e) {
+            self::assertFileDoesNotExist($this->outputDirname . '/a');
+        }
+    }
+
+    /**
+     * @dataProvider provideInvalidLimits
+     *
+     * @param mixed $limit
+     */
+    public function testInvalidLimit(string $option, $limit): void
+    {
+        self::assertTrue(mkdir($this->outputDirname, 0755, true));
+
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage($option);
+        $this->createZipFile()->extractTo($this->outputDirname, null, [$option => $limit]);
+    }
+
+    /**
+     * @return \Generator<string, array{string, mixed}>
+     */
+    public function provideInvalidLimits(): \Generator
+    {
+        yield 'negative size' => [ZipOptions::MAX_EXTRACTED_SIZE, -1];
+        yield 'string size' => [ZipOptions::MAX_EXTRACTED_SIZE, '10M'];
+        yield 'negative number of entries' => [ZipOptions::MAX_EXTRACTED_ENTRIES, -1];
+    }
+
+    private function createZipFile(): ZipFile
+    {
+        $zipFile = new ZipFile();
+        $zipFile->addFromString('dir/a.txt', '12345');
+        $zipFile->addFromString('b.txt', '123');
+        $zipFile->addEmptyDir('empty');
+
+        return $zipFile;
+    }
+}
