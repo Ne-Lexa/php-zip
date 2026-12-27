@@ -185,7 +185,12 @@ final class WinZipAesExtraField implements ZipExtraField
             );
         }
 
-        return new self($vendorVersion, $keyStrength, $compressionMethod);
+        $field = new self($vendorVersion, $keyStrength, ZipCompressionMethod::STORED);
+        // An unsupported method must not make the whole archive unreadable,
+        // it is reported when the contents of the entry are requested.
+        $field->compressionMethod = $compressionMethod;
+
+        return $field;
     }
 
     /**

@@ -664,8 +664,7 @@ class ZipReader
                         )
                     );
                 }
-                $zipEntry->setCompressionMethod($extraField->getCompressionMethod());
-                $zipEntry->setEncryptionMethod($extraField->getEncryptionMethod());
+                $zipEntry->applyWinZipAesExtraField($extraField);
             } else {
                 $zipEntry->setEncryptionMethod(ZipEncryptionMethod::PKWARE);
             }
@@ -720,6 +719,18 @@ class ZipReader
         }
 
         $compressionMethod = $entry->getCompressionMethod();
+
+        // check it before the filters are added to the source stream
+        if (!\in_array($compressionMethod, ZipCompressionMethod::getSupportMethods(), true)) {
+            throw new ZipException(
+                \sprintf(
+                    '%s (compression method %d (%s) is not supported)',
+                    $entry->getName(),
+                    $compressionMethod,
+                    ZipCompressionMethod::getCompressionMethodName($compressionMethod)
+                )
+            );
+        }
 
         fseek($this->inStream, $zipFileData->getOffset());
 
@@ -820,16 +831,6 @@ class ZipReader
                 $filters[] = $contextDecompress;
 
                 break;
-
-            default:
-                throw new ZipException(
-                    \sprintf(
-                        '%s (compression method %d (%s) is not supported)',
-                        $entry->getName(),
-                        $compressionMethod,
-                        ZipCompressionMethod::getCompressionMethodName($compressionMethod)
-                    )
-                );
         }
 
         $limit = $zipFileData->getUncompressedSize();

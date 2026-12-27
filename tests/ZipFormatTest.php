@@ -11,7 +11,9 @@ declare(strict_types=1);
 
 namespace PhpZip\Tests;
 
+use PhpZip\Constants\ZipCompressionMethod;
 use PhpZip\Constants\ZipEncryptionMethod;
+use PhpZip\Exception\ZipException;
 use PhpZip\Model\Extra\Fields\ExtendedTimestampExtraField;
 use PhpZip\ZipFile;
 
@@ -64,6 +66,59 @@ final class ZipFormatTest extends ZipTestCase
         self::assertSame('The comment', $zipFile->getEntryComment('a.txt'));
         self::assertSame('contents', $zipFile['a.txt']);
         $zipFile->close();
+    }
+
+    /**
+     * An entry with an unsupported compression method must not affect others.
+     *
+     * @dataProvider provideUnsupportedCompression
+     */
+    public function testUnsupportedCompressionMethod(int $encryptionMethod): void
+    {
+        $zipFile = new ZipFile();
+        $zipFile->addFromString('lzma', str_repeat('contents ', 100), ZipCompressionMethod::STORED);
+        $zipFile->addFromString('stored', str_repeat('data ', 100), ZipCompressionMethod::STORED);
+        $zipFile->setPassword('password', $encryptionMethod);
+        $data = $zipFile->outputAsString();
+        $zipFile->close();
+
+        // 14 is LZMA, replace the method of the first entry in both headers
+        foreach ([strpos($data, "PK\x03\x04"), strpos($data, "PK\x01\x02")] as $index => $position) {
+            self::assertIsInt($position);
+            $offset = $encryptionMethod === ZipEncryptionMethod::PKWARE
+                ? $position + ($index === 0 ? 8 : 10)
+                : strpos($data, "\x01\x99\x07\x00", $position) + 9;
+            $data = substr_replace($data, "\x0e\x00", $offset, 2);
+        }
+
+        $zipFile->openFromString($data);
+        $zipFile->setReadPassword('password');
+        self::assertSame(['lzma', 'stored'], $zipFile->getListFiles());
+        self::assertSame(14, $zipFile->getEntry('lzma')->getCompressionMethod());
+
+        try {
+            $zipFile->getEntryContents('lzma');
+            self::fail('An exception is expected');
+        } catch (ZipException $e) {
+            self::assertStringContainsString('compression method 14 (LZMA) is not supported', $e->getMessage());
+        }
+        self::assertSame(str_repeat('data ', 100), $zipFile['stored']);
+
+        // the entry is copied unchanged
+        $saved = $zipFile->outputAsString();
+        $zipFile->close();
+        self::assertSame($data, $saved);
+    }
+
+    /**
+     * @return array<string, array{int}>
+     */
+    public function provideUnsupportedCompression(): array
+    {
+        return [
+            'WinZip AES' => [ZipEncryptionMethod::WINZIP_AES_256],
+            'PKWARE' => [ZipEncryptionMethod::PKWARE],
+        ];
     }
 
     /**

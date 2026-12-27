@@ -612,6 +612,19 @@ class ZipEntry
     }
 
     /**
+     * Sets the actual compression method of a WinZip AES entry that is read
+     * from an archive. The method may be unsupported, as for other entries.
+     *
+     * @internal
+     */
+    public function applyWinZipAesExtraField(WinZipAesExtraField $extraField): void
+    {
+        $this->compressionMethod = $extraField->getCompressionMethod();
+        $this->updateCompressionLevel();
+        $this->setEncryptionMethod($extraField->getEncryptionMethod());
+    }
+
+    /**
      * Get Unix Timestamp.
      */
     public function getTime(): int
