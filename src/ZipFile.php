@@ -860,7 +860,12 @@ class ZipFile implements \Countable, \ArrayAccess, \Iterator
 
             if ($buffer !== '') {
                 $emptyReads = 0;
-                fwrite($tempStream, $buffer);
+
+                if (fwrite($tempStream, $buffer) !== \strlen($buffer)) {
+                    fclose($tempStream);
+
+                    throw new ZipException(\sprintf('Cannot store the contents of entry "%s".', $entryName));
+                }
             }
         }
         rewind($tempStream);

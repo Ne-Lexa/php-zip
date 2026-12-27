@@ -1034,12 +1034,20 @@ class ZipReader
 
     /**
      * @param resource $outStream
+     *
+     * @throws ZipException
      */
     public function copyCompressedDataToStream(ZipSourceFileData $zipData, $outStream): void
     {
         if ($zipData->getCompressedSize() > 0) {
             fseek($this->inStream, $zipData->getOffset());
-            stream_copy_to_stream($this->inStream, $outStream, $zipData->getCompressedSize());
+            $copied = stream_copy_to_stream($this->inStream, $outStream, $zipData->getCompressedSize());
+
+            if ($copied !== $zipData->getCompressedSize()) {
+                throw new ZipException(
+                    \sprintf('Cannot copy the data of entry "%s".', $zipData->getSourceEntry()->getName())
+                );
+            }
         }
     }
 

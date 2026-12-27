@@ -128,6 +128,8 @@ class ZipSourceFileData implements ZipData
 
     /**
      * @param resource $outputStream Output stream
+     *
+     * @throws ZipException
      */
     public function copyCompressedDataToStream($outputStream): void
     {

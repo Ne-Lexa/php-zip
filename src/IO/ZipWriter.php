@@ -37,6 +37,9 @@ class ZipWriter
 
     protected ZipContainer $zipContainer;
 
+    /** @var string|null the first error of the current write operation */
+    private ?string $writeError = null;
+
     public function __construct(ZipContainer $container)
     {
         // we clone the container so that the changes made to
@@ -54,12 +57,72 @@ class ZipWriter
         if (!\is_resource($outStream)) {
             throw new \InvalidArgumentException('$outStream must be resource');
         }
-        $this->beforeWrite();
+
+        $this->writeError = null;
+        $previousHandler = null;
+        // PHP only emits a notice if the disk is full, and fwrite() does not
+        // report the error at all if the stream has a filter. An exception
+        // must not be thrown here, as it would interrupt the filter.
+        $previousHandler = set_error_handler(
+            function (int $errorNumber, string $errorString, ...$args) use (&$previousHandler) {
+                if (preg_match('~: write of \d+ bytes failed~i', $errorString)) {
+                    $this->writeError ??= $errorString;
+
+                    return true;
+                }
+
+                return $previousHandler !== null ? $previousHandler($errorNumber, $errorString, ...$args) : false;
+            },
+            \E_NOTICE
+        );
+
+        try {
+            $this->beforeWrite();
+            $this->writeArchive($outStream);
+        } finally {
+            restore_error_handler();
+        }
+    }
+
+    /**
+     * @param resource $outStream
+     *
+     * @throws ZipException
+     */
+    private function writeArchive($outStream): void
+    {
         $this->writeLocalBlock($outStream);
         $cdOffset = ftell($outStream);
         $this->writeCentralDirectoryBlock($outStream);
         $cdSize = ftell($outStream) - $cdOffset;
         $this->writeEndOfCentralDirectoryBlock($outStream, $cdOffset, $cdSize);
+    }
+
+    /**
+     * Writes to a stream without filters.
+     *
+     * @param resource $outStream
+     *
+     * @throws ZipException
+     */
+    private function writeBytes($outStream, string $data): void
+    {
+        $isWritten = $data === '' || fwrite($outStream, $data) === \strlen($data);
+        $this->checkWriteError();
+
+        if (!$isWritten) {
+            throw new ZipException('Cannot write the archive.');
+        }
+    }
+
+    /**
+     * @throws ZipException if a previous write operation failed
+     */
+    private function checkWriteError(): void
+    {
+        if ($this->writeError !== null) {
+            throw new ZipException('Cannot write the archive. ' . $this->writeError);
+        }
     }
 
     protected function beforeWrite(): void
@@ -176,7 +239,7 @@ class ZipWriter
 
         $extractedBy = ($entry->getExtractedOS() << 8) | $entry->getExtractVersion();
 
-        fwrite(
+        $this->writeBytes(
             $outStream,
             pack(
                 'VvvvVVVVvv',
@@ -205,11 +268,11 @@ class ZipWriter
         );
 
         if ($nameLength > 0) {
-            fwrite($outStream, $name);
+            $this->writeBytes($outStream, $name);
         }
 
         if ($extraLength > 0) {
-            fwrite($outStream, $extra);
+            $this->writeBytes($outStream, $extra);
         }
     }
 
@@ -285,7 +348,11 @@ class ZipWriter
 
         if ($zipData instanceof ZipSourceFileData && $this->isCopyOfSourceData($entry)) {
             // data of source zip file -> copy compressed data
-            $zipData->copyCompressedDataToStream($outStream);
+            try {
+                $zipData->copyCompressedDataToStream($outStream);
+            } finally {
+                $this->checkWriteError();
+            }
 
             return;
         }
@@ -311,40 +378,61 @@ class ZipWriter
         $posBeforeWrite = ftell($outStream);
         $compressionMethod = $entry->getCompressionMethod();
 
-        if ($entry->isEncrypted()) {
-            if ($compressionMethod === ZipCompressionMethod::STORED) {
-                $contextFilter = $this->appendEncryptionFilter($outStream, $entry, $uncompressedSize);
-                $checksum = $this->writeAndCountChecksum($entryStream, $outStream, $uncompressedSize, $entry);
-            } else {
-                $compressStream = fopen('php://temp', 'w+b');
-                $contextFilter = $this->appendCompressionFilter($compressStream, $entry);
-                $checksum = $this->writeAndCountChecksum($entryStream, $compressStream, $uncompressedSize, $entry);
+        $contextFilter = null;
 
-                if ($contextFilter !== null) {
-                    stream_filter_remove($contextFilter);
-                    $contextFilter = null;
+        try {
+            if ($entry->isEncrypted()) {
+                if ($compressionMethod === ZipCompressionMethod::STORED) {
+                    $contextFilter = $this->appendEncryptionFilter($outStream, $entry, $uncompressedSize);
+                    $checksum = $this->writeAndCountChecksum($entryStream, $outStream, $uncompressedSize, $entry);
+                } else {
+                    $compressStream = fopen('php://temp', 'w+b');
+                    $contextFilter = $this->appendCompressionFilter($compressStream, $entry);
+                    $checksum = $this->writeAndCountChecksum($entryStream, $compressStream, $uncompressedSize, $entry);
+
+                    if ($contextFilter !== null) {
+                        stream_filter_remove($contextFilter);
+                        $contextFilter = null;
+                    }
+
+                    rewind($compressStream);
+
+                    $compressedSize = fstat($compressStream)['size'];
+                    $contextFilter = $this->appendEncryptionFilter($outStream, $entry, $compressedSize);
+
+                    stream_copy_to_stream($compressStream, $outStream);
                 }
-
-                rewind($compressStream);
-
-                $compressedSize = fstat($compressStream)['size'];
-                $contextFilter = $this->appendEncryptionFilter($outStream, $entry, $compressedSize);
-
-                stream_copy_to_stream($compressStream, $outStream);
+            } else {
+                $contextFilter = $this->appendCompressionFilter($outStream, $entry);
+                $checksum = $this->writeAndCountChecksum($entryStream, $outStream, $uncompressedSize, $entry);
             }
-        } else {
-            $contextFilter = $this->appendCompressionFilter($outStream, $entry);
-            $checksum = $this->writeAndCountChecksum($entryStream, $outStream, $uncompressedSize, $entry);
-        }
 
-        if ($contextFilter !== null) {
-            stream_filter_remove($contextFilter);
-            $contextFilter = null;
+            if ($contextFilter !== null) {
+                stream_filter_remove($contextFilter);
+                $contextFilter = null;
+            }
+            $this->checkWriteError();
+        } catch (\Throwable $e) {
+            // a filter that is still active writes the rest of its data when
+            // the stream is closed
+            if (\is_resource($contextFilter)) {
+                stream_filter_remove($contextFilter);
+            }
+
+            throw $e;
         }
 
         // my hack {@see https://bugs.php.net/bug.php?id=49874}
         fseek($outStream, 0, \SEEK_END);
         $compressedSize = ftell($outStream) - $posBeforeWrite;
+
+        if (
+            $compressionMethod === ZipCompressionMethod::STORED
+            && !$entry->isEncrypted()
+            && $compressedSize !== $uncompressedSize
+        ) {
+            throw new ZipException(\sprintf('Cannot write the data of entry "%s".', $entry->getName()));
+        }
 
         $entry->setCompressedSize($compressedSize);
         $entry->setCrc($checksum);
@@ -362,12 +450,12 @@ class ZipWriter
 
                     $posExtra = $entry->getLocalHeaderOffset() + ZipConstants::LFH_FILENAME_POS + \strlen($entry->getName());
                     fseek($outStream, $posExtra);
-                    fwrite($outStream, $this->getExtraFieldsContents($entry, true));
+                    $this->writeBytes($outStream, $this->getExtraFieldsContents($entry, true));
                 } else {
                     $posGPBF = $entry->getLocalHeaderOffset() + 6;
                     $entry->enableDataDescriptor(true);
                     fseek($outStream, $posGPBF);
-                    fwrite(
+                    $this->writeBytes(
                         $outStream,
                         pack(
                             'v',
@@ -391,7 +479,7 @@ class ZipWriter
             }
 
             fseek($outStream, $posChecksum);
-            fwrite(
+            $this->writeBytes(
                 $outStream,
                 pack(
                     'VVV',
@@ -442,6 +530,7 @@ class ZipWriter
                 );
             }
             fwrite($outStream, $buffer);
+            $this->checkWriteError();
             hash_update($contextHash, $buffer);
             $offset += \strlen($buffer);
         }
@@ -574,7 +663,7 @@ class ZipWriter
             $crc = 0;
         }
 
-        fwrite(
+        $this->writeBytes(
             $outStream,
             pack(
                 'VV',
@@ -606,7 +695,7 @@ class ZipWriter
             );
         }
 
-        fwrite($outStream, $dd);
+        $this->writeBytes($outStream, $dd);
     }
 
     /**
@@ -692,7 +781,7 @@ class ZipWriter
             $compressionMethod = ZipCompressionMethod::WINZIP_AES;
         }
 
-        fwrite(
+        $this->writeBytes(
             $outStream,
             pack(
                 'VvvvvVVVVvvvvvVV',
@@ -732,16 +821,16 @@ class ZipWriter
         );
 
         // file name (variable size)
-        fwrite($outStream, $name);
+        $this->writeBytes($outStream, $name);
 
         if ($extraLength > 0) {
             // extra field (variable size)
-            fwrite($outStream, $extra);
+            $this->writeBytes($outStream, $extra);
         }
 
         if ($commentLength > 0) {
             // file comment (variable size)
-            fwrite($outStream, $comment);
+            $this->writeBytes($outStream, $comment);
         }
     }
 
@@ -783,7 +872,7 @@ class ZipWriter
             $versionExtractedBy = ($extractedOS << 8) | max($versionNeededToExtract, ZipVersion::v45_ZIP64_EXT);
 
             // write zip64 end of central directory signature
-            fwrite(
+            $this->writeBytes(
                 $outStream,
                 pack(
                     'VPvvVVPPPPVVPV',
@@ -832,7 +921,7 @@ class ZipWriter
         $comment = $this->zipContainer->getArchiveComment();
         $commentLength = $comment !== null ? \strlen($comment) : 0;
 
-        fwrite(
+        $this->writeBytes(
             $outStream,
             pack(
                 'VvvvvVVv',
@@ -862,7 +951,7 @@ class ZipWriter
 
         if ($comment !== null && $commentLength > 0) {
             // .ZIP file comment       (variable size)
-            fwrite($outStream, $comment);
+            $this->writeBytes($outStream, $comment);
         }
     }
 }
