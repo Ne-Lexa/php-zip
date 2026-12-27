@@ -40,7 +40,11 @@ class WinZipAesContext
     /** @var int IV size */
     public const IV_SIZE = 16;
 
-    private string $iv;
+    /** @var int maximum length of the data that is encrypted at once */
+    private const MAX_CRYPT_LENGTH = 8192;
+
+    /** @var int number of the last used counter block */
+    private int $counter = 0;
 
     private string $key;
 
@@ -61,7 +65,6 @@ class WinZipAesContext
         // WinZip 99-character limit https://sourceforge.net/p/p7zip/discussion/383044/thread/c859a2f0/
         $password = substr($password, 0, 99);
 
-        $this->iv = str_repeat("\0", self::IV_SIZE);
         $keyStrengthBytes = (int) ($encryptionStrengthBits / 8);
         $hashLength = $keyStrengthBytes * 2 + self::PASSWORD_VERIFIER_SIZE * 8;
 
@@ -105,23 +108,6 @@ class WinZipAesContext
         return $this->passwordVerifier;
     }
 
-    public function updateIv(): void
-    {
-        for ($ivCharIndex = 0; $ivCharIndex < self::IV_SIZE; $ivCharIndex++) {
-            $ivByte = \ord($this->iv[$ivCharIndex]);
-
-            if (++$ivByte === 256) {
-                // overflow, set this one to 0, increment next
-                $this->iv[$ivCharIndex] = "\0";
-            } else {
-                // no overflow, just write incremented number back and abort
-                $this->iv[$ivCharIndex] = \chr($ivByte);
-
-                break;
-            }
-        }
-    }
-
     /**
      * Adds encrypted data to the authentication code without decrypting it.
      */
@@ -130,19 +116,49 @@ class WinZipAesContext
         hash_update($this->hmacContext, $encryptedData);
     }
 
+    /**
+     * Decrypts the next part of the data. The length of every part except the
+     * last one must be a multiple of the block size.
+     */
     public function decryption(string $data): string
     {
         hash_update($this->hmacContext, $data);
 
-        return CryptoUtil::decryptAesCtr($data, $this->key, $this->iv);
+        return $this->applyKeyStream($data);
     }
 
+    /**
+     * Encrypts the next part of the data. The length of every part except the
+     * last one must be a multiple of the block size.
+     */
     public function encrypt(string $data): string
     {
-        $encryptionData = CryptoUtil::encryptAesCtr($data, $this->key, $this->iv);
+        $encryptionData = $this->applyKeyStream($data);
         hash_update($this->hmacContext, $encryptionData);
 
         return $encryptionData;
+    }
+
+    /**
+     * WinZip AES uses the CTR mode with a little-endian counter. OpenSSL has
+     * only a big-endian one, which gives the same result just for one block.
+     * So the counters of many blocks are encrypted at once in the ECB mode.
+     */
+    private function applyKeyStream(string $data): string
+    {
+        $result = '';
+
+        foreach (str_split($data, self::MAX_CRYPT_LENGTH) as $chunk) {
+            $counters = [];
+
+            for ($i = (int) ceil(\strlen($chunk) / self::BLOCK_SIZE); $i > 0; $i--) {
+                $counters[] = ++$this->counter;
+                $counters[] = 0;
+            }
+            $result .= $chunk ^ CryptoUtil::encryptAesEcb(pack('P*', ...$counters), $this->key);
+        }
+
+        return $result;
     }
 
     /**

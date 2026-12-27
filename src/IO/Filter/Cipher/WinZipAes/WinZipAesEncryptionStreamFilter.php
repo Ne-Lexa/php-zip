@@ -112,30 +112,20 @@ class WinZipAesEncryptionStreamFilter extends \php_user_filter
             }
 
             // encrypt data
-            $offset = 0;
-            $len = \strlen($this->buffer);
-            $remaining = $this->remaining - $this->size;
+            $limit = \strlen($this->buffer);
+            $isLast = $this->remaining === $this->size;
 
-            if ($remaining >= WinZipAesContext::BLOCK_SIZE && $len < WinZipAesContext::BLOCK_SIZE) {
-                return \PSFS_FEED_ME;
-            }
-            $limit = max($len, $remaining);
-
-            if ($remaining > $limit && ($limit % WinZipAesContext::BLOCK_SIZE) !== 0) {
-                $limit -= ($limit % WinZipAesContext::BLOCK_SIZE);
+            if (!$isLast) {
+                // keep an incomplete block until the rest of it is received
+                $limit -= $limit % WinZipAesContext::BLOCK_SIZE;
             }
 
-            while ($offset < $limit) {
-                $this->context->updateIv();
-                $length = min(WinZipAesContext::BLOCK_SIZE, $limit - $offset);
-                $encryptionText .= $this->context->encrypt(
-                    substr($this->buffer, 0, $length)
-                );
-                $offset += $length;
-                $this->buffer = substr($this->buffer, $length);
+            if ($limit > 0) {
+                $encryptionText .= $this->context->encrypt(substr($this->buffer, 0, $limit));
+                $this->buffer = (string) substr($this->buffer, $limit);
             }
 
-            if ($remaining === 0) {
+            if ($isLast) {
                 $encryptionText .= $this->context->getHmac();
             }
 

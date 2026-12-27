@@ -147,7 +147,6 @@ class WinZipAesDecryptionStreamFilter extends \php_user_filter
 
             // encrypt data
             $plainText = '';
-            $offset = 0;
             $len = \strlen($this->buffer);
             $remaining = $this->encBlockLength - $this->encBlockPosition;
 
@@ -160,15 +159,11 @@ class WinZipAesDecryptionStreamFilter extends \php_user_filter
                 $limit -= ($limit % WinZipAesContext::BLOCK_SIZE);
             }
 
-            while ($offset < $limit) {
-                $this->context->updateIv();
-                $length = min(WinZipAesContext::BLOCK_SIZE, $limit - $offset);
-                $data = substr($this->buffer, 0, $length);
-                $plainText .= $this->context->decryption($data);
-                $offset += $length;
-                $this->buffer = substr($this->buffer, $length);
+            if ($limit > 0) {
+                $plainText .= $this->context->decryption(substr($this->buffer, 0, $limit));
+                $this->buffer = (string) substr($this->buffer, $limit);
             }
-            $this->encBlockPosition += $offset;
+            $this->encBlockPosition += max(0, $limit);
 
             if (
                 $this->encBlockPosition === $this->encBlockLength

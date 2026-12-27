@@ -21,44 +21,30 @@ use PhpZip\Exception\RuntimeException;
 final class CryptoUtil
 {
     /**
-     * Decrypt AES-CTR.
+     * Encrypts whole blocks in the ECB mode without padding. It must be used
+     * only to get the key stream for other modes.
      *
-     * @param string $data Encrypted data
+     * @param string $data Data, its length must be a multiple of the block size
      * @param string $key  Aes key
-     * @param string $iv   Aes IV
-     *
-     * @return string Raw data
      */
-    public static function decryptAesCtr(string $data, string $key, string $iv): string
+    public static function encryptAesEcb(string $data, string $key): string
     {
-        if (\extension_loaded('openssl')) {
-            $numBits = \strlen($key) * 8;
-
-            /** @noinspection PhpComposerExtensionStubsInspection */
-            return openssl_decrypt($data, 'AES-' . $numBits . '-CTR', $key, \OPENSSL_RAW_DATA, $iv);
+        if (!\extension_loaded('openssl')) {
+            throw new RuntimeException('Openssl extension not loaded');
         }
 
-        throw new RuntimeException('Openssl extension not loaded');
-    }
+        /** @noinspection PhpComposerExtensionStubsInspection */
+        $result = openssl_encrypt(
+            $data,
+            'AES-' . (\strlen($key) * 8) . '-ECB',
+            $key,
+            \OPENSSL_RAW_DATA | \OPENSSL_ZERO_PADDING
+        );
 
-    /**
-     * Encrypt AES-CTR.
-     *
-     * @param string $data Raw data
-     * @param string $key  Aes key
-     * @param string $iv   Aes IV
-     *
-     * @return string Encrypted data
-     */
-    public static function encryptAesCtr(string $data, string $key, string $iv): string
-    {
-        if (\extension_loaded('openssl')) {
-            $numBits = \strlen($key) * 8;
-
-            /** @noinspection PhpComposerExtensionStubsInspection */
-            return openssl_encrypt($data, 'AES-' . $numBits . '-CTR', $key, \OPENSSL_RAW_DATA, $iv);
+        if ($result === false) {
+            throw new RuntimeException('Cannot encrypt data with AES');
         }
 
-        throw new RuntimeException('Openssl extension not loaded');
+        return $result;
     }
 }
