@@ -130,7 +130,17 @@ class ZipWriter
             /** @var WinZipAesExtraField|null $winZipAesExtra */
             $winZipAesExtra = $entry->getLocalExtraField(WinZipAesExtraField::HEADER_ID);
 
-            if ($winZipAesExtra === null) {
+            // the field of the source archive describes the source data
+            if (
+                $winZipAesExtra === null
+                || (
+                    !$this->isCopyOfSourceData($entry)
+                    && (
+                        $winZipAesExtra->getEncryptionMethod() !== $entry->getEncryptionMethod()
+                        || $winZipAesExtra->getCompressionMethod() !== $entry->getCompressionMethod()
+                    )
+                )
+            ) {
                 $winZipAesExtra = WinZipAesExtraField::create($entry);
             }
 

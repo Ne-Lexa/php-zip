@@ -900,6 +900,10 @@ class ZipEntry
         ZipEncryptionMethod::checkSupport($method);
         $this->encryptionMethod = $method;
 
+        if (!ZipEncryptionMethod::isWinZipAesMethod($method)) {
+            $this->removeExtraField(WinZipAesExtraField::HEADER_ID);
+        }
+
         $this->setEncrypted($this->encryptionMethod !== ZipEncryptionMethod::NONE);
         $this->extractVersion = self::UNKNOWN;
 
