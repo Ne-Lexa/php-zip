@@ -767,6 +767,31 @@ class ZipEntryTest extends TestCase
     }
 
     /**
+     * The flags of the previous level must not remain.
+     */
+    public function testChangeCompressionLevel(): void
+    {
+        $levels = [
+            ZipCompressionLevel::MAXIMUM => GeneralPurposeBitFlag::COMPRESSION_FLAG1,
+            ZipCompressionLevel::FAST => GeneralPurposeBitFlag::COMPRESSION_FLAG2,
+            ZipCompressionLevel::NORMAL => 0,
+            ZipCompressionLevel::SUPER_FAST => GeneralPurposeBitFlag::COMPRESSION_FLAG1
+                | GeneralPurposeBitFlag::COMPRESSION_FLAG2,
+        ];
+
+        foreach ($levels as $previousLevel => $previousFlags) {
+            foreach ($levels as $level => $flags) {
+                $zipEntry = new ZipEntry('entry');
+                $zipEntry->setCompressionMethod(ZipCompressionMethod::DEFLATED);
+                $zipEntry->setCompressionLevel($previousLevel);
+                static::assertSame($previousFlags, $zipEntry->getGeneralPurposeBitFlags());
+                $zipEntry->setCompressionLevel($level);
+                static::assertSame($flags, $zipEntry->getGeneralPurposeBitFlags());
+            }
+        }
+    }
+
+    /**
      * @dataProvider provideDosTime
      */
     public function testDosTime(int $dosTime): void

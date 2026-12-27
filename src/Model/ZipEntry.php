@@ -1032,8 +1032,8 @@ class ZipEntry
                     // default is ZipCompressionLevel::NORMAL
             }
 
-            $this->generalPurposeBitFlags |= ($bit1 ? GeneralPurposeBitFlag::COMPRESSION_FLAG1 : 0);
-            $this->generalPurposeBitFlags |= ($bit2 ? GeneralPurposeBitFlag::COMPRESSION_FLAG2 : 0);
+            $this->setGeneralBitFlag(GeneralPurposeBitFlag::COMPRESSION_FLAG1, $bit1);
+            $this->setGeneralBitFlag(GeneralPurposeBitFlag::COMPRESSION_FLAG2, $bit2);
         }
     }
 
