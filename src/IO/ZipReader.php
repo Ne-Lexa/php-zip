@@ -191,12 +191,12 @@ class ZipReader
 
         // Check for ZIP64 End Of Central Directory Locator exists.
         $zip64ECDLocatorPosition = $positionECD - ZipConstants::ZIP64_END_CD_LOC_LEN;
-        fseek($this->inStream, $zip64ECDLocatorPosition);
         // zip64 end of central dir locator
         // signature                       4 bytes  (0x07064b50)
         if (
             $zip64ECDLocatorPosition > 0
-            && unpack('V', fread($this->inStream, 4))[1] === ZipConstants::ZIP64_END_CD_LOC
+            && fseek($this->inStream, $zip64ECDLocatorPosition) === 0
+            && unpack('V', self::readBytes($this->inStream, 4))[1] === ZipConstants::ZIP64_END_CD_LOC
         ) {
             if (!$this->isZip64Support()) {
                 throw new ZipException('ZIP64 is not supported for this archive.');
@@ -257,7 +257,7 @@ class ZipReader
             'diskNo' => $diskNo,
             'zip64ECDPos' => $zip64ECDPos,
             'totalDisks' => $totalDisks,
-        ] = unpack('VdiskNo/Pzip64ECDPos/VtotalDisks', fread($this->inStream, 16));
+        ] = unpack('VdiskNo/Pzip64ECDPos/VtotalDisks', self::readBytes($this->inStream, 16));
 
         if ($diskNo !== 0 || $totalDisks > 1) {
             throw new ZipException('ZIP file spanning/splitting is not supported!');
@@ -293,9 +293,9 @@ class ZipReader
      */
     protected function readZip64EndOfCentralDirectory(int $zip64ECDPosition): EndOfCentralDirectory
     {
-        fseek($this->inStream, $zip64ECDPosition);
+        $this->seekTo($zip64ECDPosition);
 
-        $buffer = fread($this->inStream, ZipConstants::ZIP64_END_OF_CD_LEN);
+        $buffer = self::readBytes($this->inStream, ZipConstants::ZIP64_END_OF_CD_LEN);
 
         if (unpack('V', $buffer)[1] !== ZipConstants::ZIP64_END_CD) {
             throw new ZipException('Expected ZIP64 End Of Central Directory Record!');
@@ -354,8 +354,10 @@ class ZipReader
     {
         $entries = [];
 
-        $cdOffset = $endCD->getCdOffset();
-        fseek($this->inStream, $cdOffset);
+        if ($endCD->getCdSize() < 0) {
+            throw new ZipException('Corrupt zip file. Invalid size of the central directory.');
+        }
+        $this->seekTo($endCD->getCdOffset());
 
         if (!($cdStream = fopen('php://temp', 'w+b'))) {
             // @codeCoverageIgnoreStart
@@ -425,7 +427,7 @@ class ZipReader
      */
     protected function readZipEntry($stream): ZipEntry
     {
-        if (unpack('V', fread($stream, 4))[1] !== ZipConstants::CENTRAL_FILE_HEADER) {
+        if (unpack('V', self::readBytes($stream, 4))[1] !== ZipConstants::CENTRAL_FILE_HEADER) {
             throw new ZipException('Corrupt zip file. Cannot read zip entry.');
         }
 
@@ -452,7 +454,7 @@ class ZipReader
             . 'VuncompressedSize/vfileNameLength/vextraFieldLength/'
             . 'vfileCommentLength/vdiskNumberStart/vinternalFileAttributes/'
             . 'VexternalFileAttributes/VoffsetLocalHeader',
-            fread($stream, 42)
+            self::readBytes($stream, 42)
         );
 
         if ($diskNumberStart !== 0) {
@@ -461,7 +463,7 @@ class ZipReader
 
         $isUtf8 = ($generalPurposeBitFlags & GeneralPurposeBitFlag::UTF8) !== 0;
 
-        $name = fread($stream, $fileNameLength);
+        $name = self::readBytes($stream, $fileNameLength);
         $extra = $extraFieldLength > 0 ? fread($stream, $extraFieldLength) : '';
 
         $createdOS = ($versionMadeBy & 0xFF00) >> 8;
@@ -487,6 +489,10 @@ class ZipReader
             if ($comment !== null) {
                 $comment = DosCodePage::toUTF8($comment, $charset);
             }
+        }
+
+        if (ltrim($name, '\\/') === '') {
+            throw new ZipException('Corrupt zip file. The entry has no name.');
         }
 
         $zipEntry = ZipEntry::create(
@@ -583,6 +589,11 @@ class ZipReader
         $compressedSize = $extraZip64->getCompressedSize();
         $localHeaderOffset = $extraZip64->getLocalHeaderOffset();
 
+        // the values are unsigned, but PHP has only signed integers
+        if (min($uncompressedSize ?? 0, $compressedSize ?? 0, $localHeaderOffset ?? 0) < 0) {
+            throw new ZipException(\sprintf('Invalid ZIP64 extra field of entry "%s".', $zipEntry->getName()));
+        }
+
         if ($uncompressedSize !== null) {
             $zipEntry->setUncompressedSize($uncompressedSize);
         }
@@ -619,9 +630,9 @@ class ZipReader
     {
         $offsetLocalHeader = $entry->getLocalHeaderOffset();
 
-        fseek($this->inStream, $offsetLocalHeader);
+        $this->seekTo($offsetLocalHeader);
 
-        if (unpack('V', fread($this->inStream, 4))[1] !== ZipConstants::LOCAL_FILE_HEADER) {
+        if (unpack('V', self::readBytes($this->inStream, 4))[1] !== ZipConstants::LOCAL_FILE_HEADER) {
             throw new ZipException(\sprintf('%s (expected Local File Header)', $entry->getName()));
         }
 
@@ -629,7 +640,7 @@ class ZipReader
         [
             'fileNameLength' => $fileNameLength,
             'extraFieldLength' => $extraFieldLength,
-        ] = unpack('vfileNameLength/vextraFieldLength', fread($this->inStream, 4));
+        ] = unpack('vfileNameLength/vextraFieldLength', self::readBytes($this->inStream, 4));
         $offsetData = ftell($this->inStream) + $fileNameLength + $extraFieldLength;
         fseek($this->inStream, $fileNameLength, \SEEK_CUR);
 
@@ -732,7 +743,7 @@ class ZipReader
             );
         }
 
-        fseek($this->inStream, $zipFileData->getOffset());
+        $this->seekTo($zipFileData->getOffset());
 
         $filters = [];
         $filterParams = ['entry' => $entry];
@@ -1017,13 +1028,21 @@ class ZipReader
      */
     private function readSourceData(int $length): string
     {
+        return self::readAvailable($this->inStream, $length);
+    }
+
+    /**
+     * @param resource $stream
+     */
+    private static function readAvailable($stream, int $length): string
+    {
         $data = '';
         $emptyReads = 0;
 
         while (\strlen($data) < $length && $emptyReads < self::MAX_EMPTY_READS) {
-            $buffer = fread($this->inStream, $length - \strlen($data));
+            $buffer = fread($stream, $length - \strlen($data));
 
-            if ($buffer === false || ($buffer === '' && feof($this->inStream))) {
+            if ($buffer === false || ($buffer === '' && feof($stream))) {
                 break;
             }
             $emptyReads = $buffer === '' ? $emptyReads + 1 : 0;
@@ -1031,6 +1050,34 @@ class ZipReader
         }
 
         return $data;
+    }
+
+    /**
+     * Reads a part of a header.
+     *
+     * @param resource $stream
+     *
+     * @throws ZipException if the stream ends earlier
+     */
+    private static function readBytes($stream, int $length): string
+    {
+        $data = self::readAvailable($stream, $length);
+
+        if (\strlen($data) !== $length) {
+            throw new ZipException('Corrupt zip file. Unexpected end of data.');
+        }
+
+        return $data;
+    }
+
+    /**
+     * @throws ZipException if the archive does not contain this position
+     */
+    private function seekTo(int $position): void
+    {
+        if ($position < 0 || $position > $this->size || fseek($this->inStream, $position) !== 0) {
+            throw new ZipException(\sprintf('Corrupt zip file. Invalid offset %d.', $position));
+        }
     }
 
     /**

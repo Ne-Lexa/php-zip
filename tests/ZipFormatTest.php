@@ -15,6 +15,7 @@ use PhpZip\Constants\ZipCompressionMethod;
 use PhpZip\Constants\ZipEncryptionMethod;
 use PhpZip\Exception\ZipException;
 use PhpZip\Model\Extra\Fields\ExtendedTimestampExtraField;
+use PhpZip\Model\Extra\Fields\Zip64ExtraField;
 use PhpZip\ZipFile;
 
 /**
@@ -119,6 +120,42 @@ final class ZipFormatTest extends ZipTestCase
             'WinZip AES' => [ZipEncryptionMethod::WINZIP_AES_256],
             'PKWARE' => [ZipEncryptionMethod::PKWARE],
         ];
+    }
+
+    /**
+     * Damaged headers must be reported by ZipException only.
+     */
+    public function testDamagedHeaders(): void
+    {
+        $extra = pack('vvPPP', Zip64ExtraField::HEADER_ID, 24, 5, 5, 0);
+        $archives = [
+            self::buildArchive([['name' => 'a.txt', 'data' => 'hello'], ['name' => 'b.txt', 'comment' => 'comment']]),
+            self::buildArchive([['name' => 'a.txt', 'data' => 'hello', 'extra' => $extra]], ['zip64' => true]),
+        ];
+        $opened = 0;
+
+        foreach ($archives as $archive) {
+            for ($position = 0, $length = \strlen($archive); $position < $length; $position++) {
+                foreach (["\0", "\x7f", "\xff"] as $byte) {
+                    foreach ([1, 4, 8] as $count) {
+                        $data = substr(substr_replace($archive, str_repeat($byte, $count), $position, $count), 0, $length);
+
+                        try {
+                            $zipFile = new ZipFile();
+                            $zipFile->openFromString($data);
+
+                            foreach ($zipFile->getListFiles() as $name) {
+                                $zipFile->getEntryContents($name);
+                            }
+                            $opened++;
+                        } catch (ZipException $e) {
+                            self::assertNotSame('', $e->getMessage());
+                        }
+                    }
+                }
+            }
+        }
+        self::assertGreaterThan(0, $opened);
     }
 
     /**
