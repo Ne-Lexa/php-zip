@@ -365,7 +365,8 @@ class ZipFile implements \Countable, \ArrayAccess, \Iterator
         foreach ($zipEntries as $entryName => $entry) {
             // The archive must not grant setuid, setgid or world-write permissions.
             $unixMode = $entry->getUnixMode() & ~self::UNSAFE_PERMISSIONS;
-            $entryName = FilesUtil::normalizeZipPath($entryName);
+            // PHP converts a numeric array key to an integer
+            $entryName = FilesUtil::normalizeZipPath((string) $entryName);
             $file = $destDir . \DIRECTORY_SEPARATOR . $entryName;
 
             $extractedEntries[$file] = $entry;
@@ -1899,7 +1900,7 @@ class ZipFile implements \Countable, \ArrayAccess, \Iterator
      */
     public function offsetUnset($offset): void
     {
-        $this->deleteFromName($offset);
+        $this->deleteFromName((string) $offset);
     }
 
     /**
@@ -1925,7 +1926,7 @@ class ZipFile implements \Countable, \ArrayAccess, \Iterator
      */
     public function offsetGet($offset): ?string
     {
-        return $this->getEntryContents($offset);
+        return $this->getEntryContents((string) $offset);
     }
 
     /**
@@ -1937,7 +1938,10 @@ class ZipFile implements \Countable, \ArrayAccess, \Iterator
      */
     public function key(): ?string
     {
-        return key($this->zipContainer->getEntries());
+        $key = key($this->zipContainer->getEntries());
+
+        // PHP converts a numeric array key to an integer
+        return $key === null ? null : (string) $key;
     }
 
     /**

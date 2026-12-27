@@ -148,7 +148,7 @@ class ZipContainer extends ImmutableZipContainer
         $found = [];
 
         foreach ($this->entries as $entryName => $entry) {
-            if (preg_match($regexPattern, $entryName)) {
+            if (preg_match($regexPattern, (string) $entryName)) {
                 $found[] = $entry;
             }
         }
