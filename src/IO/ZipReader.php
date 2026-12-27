@@ -42,6 +42,16 @@ use PhpZip\Model\ZipEntry;
  */
 class ZipReader
 {
+    /**
+     * @var int number of bytes of BZIP2 data that are decompressed at once. A
+     *          block with 46 MB of equal bytes takes only about 45 bytes, so
+     *          the usual 8192 bytes may need several gigabytes of memory.
+     */
+    private const BZIP2_CHUNK_SIZE = 32;
+
+    /** @var int maximum length of compressed data that is copied to memory */
+    private const MAX_MEMORY_SIZE = 2 * 1024 * 1024;
+
     /** @var int number of successive empty reads after which the stream is considered broken */
     private const MAX_EMPTY_READS = 100;
 
@@ -799,7 +809,7 @@ class ZipReader
             );
         }
 
-        $this->seekTo($zipFileData->getOffset());
+        $this->seekWithoutBuffer($zipFileData->getOffset());
 
         $filters = [];
         $filterParams = ['entry' => $entry];
@@ -834,7 +844,7 @@ class ZipReader
 
                 $filterParams['context'] = $this->authenticateWinZipAesEntry($zipFileData, $winZipAesExtra);
                 $isAuthenticated = $filterParams['context'] !== null;
-                fseek($this->inStream, $zipFileData->getOffset());
+                $this->seekWithoutBuffer($zipFileData->getOffset());
             } else {
                 PKDecryptionStreamFilter::register();
                 $cipherFilterName = PKDecryptionStreamFilter::FILTER_NAME;
@@ -870,6 +880,7 @@ class ZipReader
         }
 
         $contextDecompress = null;
+        $previousChunkSize = null;
         switch ($compressionMethod) {
             case ZipCompressionMethod::STORED:
                 // file without compression, do nothing
@@ -888,6 +899,13 @@ class ZipReader
                 break;
 
             case ZipCompressionMethod::BZIP2:
+                if (stream_get_meta_data($inStream)['stream_type'] === 'TEMP') {
+                    $inStream = $this->copyFromTempStream($inStream, $entry);
+                }
+
+                // The filter decompresses everything that was read at once.
+                $previousChunkSize = stream_set_chunk_size($inStream, self::BZIP2_CHUNK_SIZE);
+
                 if (!($contextDecompress = stream_filter_append(
                     $inStream,
                     'bzip2.decompress',
@@ -986,6 +1004,10 @@ class ZipReader
             for ($i = \count($filters); $i > 0; $i--) {
                 stream_filter_remove($filters[$i - 1]);
             }
+
+            if ($previousChunkSize !== null) {
+                stream_set_chunk_size($inStream, $previousChunkSize);
+            }
         }
     }
 
@@ -1080,6 +1102,44 @@ class ZipReader
     }
 
     /**
+     * Copies the compressed data of an entry from php://temp, because PHP does not
+     * change the chunk size of such streams.
+     *
+     * @param resource $stream
+     *
+     * @throws ZipException
+     *
+     * @return resource
+     */
+    private function copyFromTempStream($stream, ZipEntry $entry)
+    {
+        $remaining = $entry->getCompressedSize();
+        $copy = $remaining > self::MAX_MEMORY_SIZE ? tmpfile() : fopen('php://memory', 'w+b');
+
+        if ($copy === false) {
+            // @codeCoverageIgnoreStart
+            throw new ZipException('A temporary file cannot be created.');
+            // @codeCoverageIgnoreEnd
+        }
+
+        while ($remaining > 0) {
+            $data = self::readAvailable($stream, min(8192, $remaining));
+
+            if ($data === '') {
+                break;
+            }
+
+            if (fwrite($copy, $data) !== \strlen($data)) {
+                throw new ZipException(\sprintf('Cannot copy the data of entry "%s".', $entry->getName()));
+            }
+            $remaining -= \strlen($data);
+        }
+        rewind($copy);
+
+        return $copy;
+    }
+
+    /**
      * Reads the specified number of bytes, or less if the stream ends.
      */
     private function readSourceData(int $length): string
@@ -1139,6 +1199,18 @@ class ZipReader
         if ($position < 0 || $position > $this->size || fseek($this->inStream, $position) !== 0) {
             throw new ZipException(\sprintf('Corrupt zip file. Invalid offset %d.', $position));
         }
+    }
+
+    /**
+     * Data that is already in the read buffer of the stream passes through a new
+     * filter at once. A seek to the end always clears the buffer.
+     *
+     * @throws ZipException if the archive does not contain this position
+     */
+    private function seekWithoutBuffer(int $position): void
+    {
+        fseek($this->inStream, 0, \SEEK_END);
+        $this->seekTo($position);
     }
 
     /**

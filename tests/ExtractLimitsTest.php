@@ -11,6 +11,8 @@ declare(strict_types=1);
 
 namespace PhpZip\Tests;
 
+use PhpZip\Constants\ZipCompressionMethod;
+use PhpZip\Constants\ZipEncryptionMethod;
 use PhpZip\Constants\ZipOptions;
 use PhpZip\Exception\InvalidArgumentException;
 use PhpZip\Exception\ZipException;
@@ -122,6 +124,67 @@ final class ExtractLimitsTest extends ZipTestCase
         } catch (ZipException $e) {
             self::assertFileDoesNotExist($this->outputDirname . '/a');
         }
+    }
+
+    /**
+     * All blocks of a small BZIP2 entry must not be decompressed at once.
+     *
+     * @dataProvider provideBzip2Sources
+     *
+     * @runInSeparateProcess
+     *
+     * @preserveGlobalState disabled
+     *
+     * @medium
+     */
+    public function testMemoryForBzip2(bool $fromFile, ?int $encryptionMethod): void
+    {
+        ini_set('memory_limit', '-1');
+        $contents = tmpfile();
+        self::assertIsResource($contents);
+        ftruncate($contents, 150 * 1024 * 1024);
+
+        $zipFile = new ZipFile();
+        $zipFile->addFromStream($contents, 'a', ZipCompressionMethod::BZIP2);
+
+        if ($encryptionMethod !== null) {
+            $zipFile->setPassword('password', $encryptionMethod);
+        }
+        $zip = $zipFile->outputAsString();
+        $zipFile->close();
+        self::assertLessThan(1000, \strlen($zip));
+        $position = strpos($zip, "PK\1\2");
+        self::assertIsInt($position);
+        // the declared size is smaller than the actual one
+        $zip = substr_replace($zip, pack('V', 10), $position + 24, 4);
+
+        if ($fromFile) {
+            file_put_contents($this->outputFilename, $zip);
+            $zipFile->openFile($this->outputFilename);
+        } else {
+            $zipFile->openFromString($zip);
+        }
+        $zipFile->setReadPassword('password');
+
+        try {
+            $zipFile->getEntryContents('a');
+            self::fail('The wrong size is ignored');
+        } catch (ZipException $e) {
+            self::assertLessThan(120 * 1024 * 1024, memory_get_peak_usage());
+        }
+    }
+
+    /**
+     * @return array<string, array{bool, int|null}>
+     */
+    public function provideBzip2Sources(): array
+    {
+        return [
+            'file' => [true, null],
+            'string' => [false, null],
+            'file, WinZip AES' => [true, ZipEncryptionMethod::WINZIP_AES_256],
+            'string, PKWARE' => [false, ZipEncryptionMethod::PKWARE],
+        ];
     }
 
     /**
