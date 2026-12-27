@@ -1,0 +1,155 @@
+<?php
+
+declare(strict_types=1);
+
+/*
+ * This file is part of the nelexa/zip package.
+ * (c) Ne-Lexa <https://github.com/Ne-Lexa/php-zip>
+ * For the full copyright and license information, please view the LICENSE
+ * file that was distributed with this source code.
+ */
+
+namespace PhpZip\Tests;
+
+use PhpZip\Constants\ZipEncryptionMethod;
+use PhpZip\Model\Extra\Fields\ExtendedTimestampExtraField;
+use PhpZip\ZipFile;
+
+/**
+ * Checks how archives are read against the ZIP file format specification.
+ * The archives are built here byte by byte, as ZipFile cannot write some
+ * of them.
+ *
+ * @internal
+ *
+ * @small
+ */
+final class ZipFormatTest extends ZipTestCase
+{
+    /**
+     * The extra fields are stored before the comment, see section 4.3.12.
+     */
+    public function testEntryWithExtraFieldsAndComment(): void
+    {
+        $extra = pack('vvCV', ExtendedTimestampExtraField::HEADER_ID, 5, 1, 1600000000);
+        $data = self::buildArchive([
+            ['name' => 'a.txt', 'data' => 'A', 'extra' => $extra, 'comment' => 'The comment of a.txt'],
+            ['name' => 'b.txt', 'data' => 'B'],
+        ]);
+
+        $zipFile = new ZipFile();
+        $zipFile->openFromString($data);
+        self::assertSame('The comment of a.txt', $zipFile->getEntryComment('a.txt'));
+        self::assertSame('', $zipFile->getEntryComment('b.txt'));
+        self::assertNotNull(
+            $zipFile->getEntry('a.txt')->getCdExtraField(ExtendedTimestampExtraField::HEADER_ID)
+        );
+
+        // both must survive saving
+        self::assertStringContainsString($extra . 'The comment of a.txt', $zipFile->outputAsString());
+        $zipFile->close();
+    }
+
+    public function testCommentOfWinZipAesEntry(): void
+    {
+        $zipFile = new ZipFile();
+        $zipFile->addFromString('a.txt', 'contents');
+        $zipFile->setEntryComment('a.txt', 'The comment');
+        $zipFile->setPassword('password', ZipEncryptionMethod::WINZIP_AES_256);
+        $data = $zipFile->outputAsString();
+        $zipFile->close();
+
+        $zipFile->openFromString($data);
+        $zipFile->setReadPassword('password');
+        self::assertSame('The comment', $zipFile->getEntryComment('a.txt'));
+        self::assertSame('contents', $zipFile['a.txt']);
+        $zipFile->close();
+    }
+
+    /**
+     * Builds an archive of stored entries. Only the name is required, the
+     * other keys replace the default values of the central directory.
+     *
+     * @param array<int, array<string, mixed>> $entries
+     * @param array<string, mixed>             $end
+     */
+    private static function buildArchive(array $entries, array $end = []): string
+    {
+        $local = '';
+        $central = '';
+
+        foreach ($entries as $entry) {
+            $entry += [
+                'data' => '',
+                'extra' => '',
+                'comment' => '',
+                'method' => 0,
+                'flags' => 0,
+                'dosTime' => 0x5A210000,
+                'disk' => 0,
+            ];
+            $offset = \strlen($local);
+            $size = \strlen($entry['data']);
+            $common = pack(
+                'vvVVVV',
+                $entry['flags'],
+                $entry['method'],
+                $entry['dosTime'],
+                crc32($entry['data']),
+                $size,
+                $size
+            );
+            $lengths = pack('vv', \strlen($entry['name']), \strlen($entry['localExtra'] ?? $entry['extra']));
+            $local .= "PK\x03\x04" . pack('v', 20) . $common . $lengths
+                . $entry['name'] . ($entry['localExtra'] ?? $entry['extra']) . $entry['data'];
+            $central .= "PK\x01\x02" . pack('vv', 0x0314, 20) . $common . pack(
+                'vvvvvVV',
+                \strlen($entry['name']),
+                \strlen($entry['extra']),
+                \strlen($entry['comment']),
+                $entry['disk'],
+                0,
+                0100644 << 16,
+                $offset
+            ) . $entry['name'] . $entry['extra'] . $entry['comment'];
+        }
+
+        $count = \count($entries);
+        $end += [
+            'zip64' => false,
+            'disk' => 0,
+            'entries' => $count,
+            'size' => \strlen($central),
+            'offset' => \strlen($local),
+            'comment' => '',
+        ];
+        $zip64 = '';
+
+        if ($end['zip64']) {
+            $zip64 = "PK\x06\x06" . pack(
+                'PvvVVPPPP',
+                44,
+                45,
+                45,
+                0,
+                0,
+                $count,
+                $count,
+                \strlen($central),
+                \strlen($local)
+            );
+            $zip64 .= "PK\x06\x07" . pack('VPV', 0, \strlen($local . $central), 1);
+        }
+
+        return $local . $central . $zip64 . "PK\x05\x06" . pack(
+            'vvvvVVv',
+            $end['disk'],
+            $end['disk'],
+            $end['entries'],
+            $end['entries'],
+            $end['size'],
+            $end['offset'],
+            \strlen($end['comment'])
+        ) . $end['comment'];
+    }
+}

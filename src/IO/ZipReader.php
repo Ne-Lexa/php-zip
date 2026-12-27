@@ -462,6 +462,7 @@ class ZipReader
         $isUtf8 = ($generalPurposeBitFlags & GeneralPurposeBitFlag::UTF8) !== 0;
 
         $name = fread($stream, $fileNameLength);
+        $extra = $extraFieldLength > 0 ? fread($stream, $extraFieldLength) : '';
 
         $createdOS = ($versionMadeBy & 0xFF00) >> 8;
         $softwareVersion = $versionMadeBy & 0x00FF;
@@ -509,7 +510,7 @@ class ZipReader
 
         if ($extraFieldLength > 0) {
             $this->parseExtraFields(
-                fread($stream, $extraFieldLength),
+                $extra,
                 $zipEntry
             );
 
