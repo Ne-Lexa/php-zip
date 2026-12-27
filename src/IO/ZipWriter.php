@@ -279,12 +279,7 @@ class ZipWriter
         }
 
         $extra = $this->getExtraFieldsContents($entry, true);
-        $name = $entry->getName();
-        $dosCharset = $entry->getCharset();
-
-        if ($dosCharset !== null && !$entry->isUtf8Flag()) {
-            $name = DosCodePage::fromUTF8($name, $dosCharset);
-        }
+        $name = $this->getEncodedName($entry);
 
         $nameLength = \strlen($name);
         $extraLength = \strlen($extra);
@@ -339,6 +334,18 @@ class ZipWriter
         if ($extraLength > 0) {
             $this->writeBytes($outStream, $extra);
         }
+    }
+
+    /**
+     * Returns the name as it is written to the archive.
+     */
+    private function getEncodedName(ZipEntry $entry): string
+    {
+        $dosCharset = $entry->getCharset();
+
+        return $dosCharset !== null && !$entry->isUtf8Flag()
+            ? DosCodePage::fromUTF8($entry->getName(), $dosCharset)
+            : $entry->getName();
     }
 
     /**
@@ -513,7 +520,7 @@ class ZipWriter
                     $zip64ExtraLocal->setCompressedSize($compressedSize);
                     $zip64ExtraLocal->setUncompressedSize($uncompressedSize);
 
-                    $posExtra = $entry->getLocalHeaderOffset() + ZipConstants::LFH_FILENAME_POS + \strlen($entry->getName());
+                    $posExtra = $entry->getLocalHeaderOffset() + ZipConstants::LFH_FILENAME_POS + \strlen($this->getEncodedName($entry));
                     fseek($outStream, $posExtra);
                     $this->writeBytes($outStream, $this->getExtraFieldsContents($entry, true));
                 } else {
@@ -818,17 +825,13 @@ class ZipWriter
         $extra = $this->getExtraFieldsContents($entry, false);
         $extraLength = \strlen($extra);
 
-        $name = $entry->getName();
+        $name = $this->getEncodedName($entry);
         $comment = $entry->getComment();
 
         $dosCharset = $entry->getCharset();
 
-        if ($dosCharset !== null && !$entry->isUtf8Flag()) {
-            $name = DosCodePage::fromUTF8($name, $dosCharset);
-
-            if ($comment) {
-                $comment = DosCodePage::fromUTF8($comment, $dosCharset);
-            }
+        if ($comment && $dosCharset !== null && !$entry->isUtf8Flag()) {
+            $comment = DosCodePage::fromUTF8($comment, $dosCharset);
         }
 
         $commentLength = \strlen($comment);
