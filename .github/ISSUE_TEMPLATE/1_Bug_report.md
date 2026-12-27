@@ -8,7 +8,7 @@ about: Report errors and problems
 | -----------------------------| ---
 | Library version(s) affected: | x.y.z
 | PHP version(s):              | x.y.z
-| OS (with bit depth):         | <!-- ex. Ubuntu 18.04 64-bit -->
+| OS (with bit depth):         | <!-- e.g. Ubuntu 18.04 64-bit -->
 
 **Description**  
 <!-- A clear and concise description of the problem. -->

@@ -13,11 +13,18 @@ namespace PhpZip\IO\Filter\Cipher\WinZipAes;
 
 use PhpZip\Exception\RuntimeException;
 use PhpZip\Exception\ZipAuthenticationException;
+use PhpZip\IO\ZipReader;
 use PhpZip\Model\Extra\Fields\WinZipAesExtraField;
 use PhpZip\Model\ZipEntry;
 
 /**
  * Decrypt WinZip AES stream.
+ *
+ * The filter sees only the data that has been read through it, so it cannot
+ * guarantee that the authentication code is reached. {@see ZipReader} checks
+ * the code of the whole entry first and passes the verified context in the
+ * "context" parameter. Without this parameter the filter creates the context
+ * itself and checks the code only if it has been read.
  */
 class WinZipAesDecryptionStreamFilter extends \php_user_filter
 {
@@ -36,6 +43,10 @@ class WinZipAesDecryptionStreamFilter extends \php_user_filter
     private ZipEntry $entry;
 
     private ?WinZipAesContext $context = null;
+
+    private bool $readHeader = false;
+
+    private bool $authenticated = false;
 
     public static function register(): bool
     {
@@ -66,6 +77,11 @@ class WinZipAesDecryptionStreamFilter extends \php_user_filter
 
         $this->buffer = '';
 
+        if (isset($this->params['context'])) {
+            $this->context = $this->params['context'];
+            $this->authenticated = true;
+        }
+
         return true;
     }
 
@@ -86,11 +102,13 @@ class WinZipAesDecryptionStreamFilter extends \php_user_filter
             $this->readLength += $bucket->datalen;
 
             if ($this->readLength > $this->entry->getCompressedSize()) {
-                $this->buffer = substr($this->buffer, 0, $this->entry->getCompressedSize() - $this->readLength);
+                // the bucket may lie entirely behind the end of the entry data
+                $excess = min($bucket->datalen, $this->readLength - $this->entry->getCompressedSize());
+                $this->buffer = (string) substr($this->buffer, 0, \strlen($this->buffer) - $excess);
             }
 
             // read header
-            if ($this->context === null) {
+            if ($this->context === null || !$this->readHeader) {
                 /**
                  * @var WinZipAesExtraField|null $winZipExtra
                  */
@@ -106,21 +124,21 @@ class WinZipAesDecryptionStreamFilter extends \php_user_filter
                     return \PSFS_FEED_ME;
                 }
 
-                $salt = substr($this->buffer, 0, $saltSize);
-                $passwordVerifier = substr($this->buffer, $saltSize, WinZipAesContext::PASSWORD_VERIFIER_SIZE);
-                $password = $this->entry->getPassword();
+                if ($this->context === null) {
+                    $password = $this->entry->getPassword();
 
-                if ($password === null) {
-                    throw new RuntimeException('$password is null');
+                    if ($password === null) {
+                        throw new RuntimeException('$password is null');
+                    }
+                    $this->context = WinZipAesContext::createFromHeader(
+                        $winZipExtra->getEncryptionStrength(),
+                        $password,
+                        substr($this->buffer, 0, $headerSize)
+                    );
+                    unset($password);
                 }
-                $this->context = new WinZipAesContext($winZipExtra->getEncryptionStrength(), $password, $salt);
-                unset($password);
 
-                // Verify password.
-                if ($passwordVerifier !== $this->context->getPasswordVerifier()) {
-                    throw new ZipAuthenticationException('Invalid password');
-                }
-
+                $this->readHeader = true;
                 $this->encBlockPosition = 0;
                 $this->encBlockLength = $this->entry->getCompressedSize() - $headerSize - WinZipAesContext::FOOTER_SIZE;
 
@@ -129,7 +147,6 @@ class WinZipAesDecryptionStreamFilter extends \php_user_filter
 
             // encrypt data
             $plainText = '';
-            $offset = 0;
             $len = \strlen($this->buffer);
             $remaining = $this->encBlockLength - $this->encBlockPosition;
 
@@ -142,15 +159,11 @@ class WinZipAesDecryptionStreamFilter extends \php_user_filter
                 $limit -= ($limit % WinZipAesContext::BLOCK_SIZE);
             }
 
-            while ($offset < $limit) {
-                $this->context->updateIv();
-                $length = min(WinZipAesContext::BLOCK_SIZE, $limit - $offset);
-                $data = substr($this->buffer, 0, $length);
-                $plainText .= $this->context->decryption($data);
-                $offset += $length;
-                $this->buffer = substr($this->buffer, $length);
+            if ($limit > 0) {
+                $plainText .= $this->context->decryption(substr($this->buffer, 0, $limit));
+                $this->buffer = (string) substr($this->buffer, $limit);
             }
-            $this->encBlockPosition += $offset;
+            $this->encBlockPosition += max(0, $limit);
 
             if (
                 $this->encBlockPosition === $this->encBlockLength
@@ -177,7 +190,7 @@ class WinZipAesDecryptionStreamFilter extends \php_user_filter
     {
         $this->buffer = '';
 
-        if ($this->context !== null && $this->authenticationCode !== null) {
+        if (!$this->authenticated && $this->context !== null && $this->authenticationCode !== null) {
             $this->context->checkAuthCode($this->authenticationCode);
         }
     }

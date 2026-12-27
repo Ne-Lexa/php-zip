@@ -58,4 +58,45 @@ class Zip64Test extends ZipTestCase
         }
         $zipFile->close();
     }
+
+    /**
+     * The value 65535 means that the number of entries is in the ZIP64 record.
+     *
+     * @dataProvider provideMaximumEntries
+     *
+     * @throws ZipException
+     */
+    public function testZip64RecordForNumberOfEntries(int $count, bool $zip64): void
+    {
+        if (\PHP_INT_SIZE === 4) { // php 32 bit
+            static::markTestSkipped('Only php-64 bit.');
+        }
+
+        $zipFile = new ZipFile();
+
+        for ($i = 0; $i < $count; $i++) {
+            $zipFile->addFromString((string) $i, '', ZipCompressionMethod::STORED);
+        }
+        $zipFile->saveAsFile($this->outputFilename);
+        $zipFile->close();
+
+        $end = file_get_contents($this->outputFilename, false, null, filesize($this->outputFilename) - 42);
+        static::assertSame($zip64, strpos($end, "PK\6\7") === 0);
+        static::assertCorrectZipArchive($this->outputFilename);
+
+        $zipFile->openFile($this->outputFilename);
+        static::assertCount($count, $zipFile);
+        $zipFile->close();
+    }
+
+    /**
+     * @return array<string, array{int, bool}>
+     */
+    public function provideMaximumEntries(): array
+    {
+        return [
+            '65534 entries' => [0xFFFF - 1, false],
+            '65535 entries' => [0xFFFF, true],
+        ];
+    }
 }

@@ -68,6 +68,16 @@ class WinZipAesEncryptionStreamFilter extends \php_user_filter
 
     public function filter($in, $out, &$consumed, $closing): int
     {
+        // Nothing is written for an entry without data, but the salt, the password
+        // verifier and the authentication code are still required.
+        if ($closing && $this->size === 0 && $this->context === null) {
+            $this->context = $this->createContext($salt);
+            $header = $salt . $this->context->getPasswordVerifier() . $this->context->getHmac();
+            stream_bucket_append($out, stream_bucket_new($this->stream, $header));
+
+            return \PSFS_PASS_ON;
+        }
+
         while ($bucket = stream_bucket_make_writeable($in)) {
             $this->buffer .= $bucket->data;
             $this->remaining += $bucket->datalen;
@@ -81,61 +91,25 @@ class WinZipAesEncryptionStreamFilter extends \php_user_filter
 
             // write header
             if ($this->context === null) {
-                /**
-                 * @var WinZipAesExtraField|null $winZipExtra
-                 */
-                $winZipExtra = $this->entry->getExtraField(WinZipAesExtraField::HEADER_ID);
-
-                if ($winZipExtra === null) {
-                    throw new RuntimeException('$winZipExtra is null');
-                }
-                /** @psalm-var positive-int $saltSize */
-                $saltSize = $winZipExtra->getSaltSize();
-
-                try {
-                    $salt = random_bytes($saltSize);
-                } catch (\Exception $e) {
-                    throw new \RuntimeException('Oops, our server is bust and cannot generate any random data.', 1, $e);
-                }
-                $password = $this->entry->getPassword();
-
-                if ($password === null) {
-                    throw new RuntimeException('$password is null');
-                }
-                $this->context = new WinZipAesContext(
-                    $winZipExtra->getEncryptionStrength(),
-                    $password,
-                    $salt
-                );
-
+                $this->context = $this->createContext($salt);
                 $encryptionText .= $salt . $this->context->getPasswordVerifier();
             }
 
             // encrypt data
-            $offset = 0;
-            $len = \strlen($this->buffer);
-            $remaining = $this->remaining - $this->size;
+            $limit = \strlen($this->buffer);
+            $isLast = $this->remaining === $this->size;
 
-            if ($remaining >= WinZipAesContext::BLOCK_SIZE && $len < WinZipAesContext::BLOCK_SIZE) {
-                return \PSFS_FEED_ME;
-            }
-            $limit = max($len, $remaining);
-
-            if ($remaining > $limit && ($limit % WinZipAesContext::BLOCK_SIZE) !== 0) {
-                $limit -= ($limit % WinZipAesContext::BLOCK_SIZE);
+            if (!$isLast) {
+                // keep an incomplete block until the rest of it is received
+                $limit -= $limit % WinZipAesContext::BLOCK_SIZE;
             }
 
-            while ($offset < $limit) {
-                $this->context->updateIv();
-                $length = min(WinZipAesContext::BLOCK_SIZE, $limit - $offset);
-                $encryptionText .= $this->context->encrypt(
-                    substr($this->buffer, 0, $length)
-                );
-                $offset += $length;
-                $this->buffer = substr($this->buffer, $length);
+            if ($limit > 0) {
+                $encryptionText .= $this->context->encrypt(substr($this->buffer, 0, $limit));
+                $this->buffer = (string) substr($this->buffer, $limit);
             }
 
-            if ($remaining === 0) {
+            if ($isLast) {
                 $encryptionText .= $this->context->getHmac();
             }
 
@@ -146,5 +120,39 @@ class WinZipAesEncryptionStreamFilter extends \php_user_filter
         }
 
         return \PSFS_PASS_ON;
+    }
+
+    /**
+     * @param string|null $salt generated salt
+     *
+     * @param-out string $salt
+     */
+    private function createContext(?string &$salt): WinZipAesContext
+    {
+        /** @var WinZipAesExtraField|null $winZipExtra */
+        $winZipExtra = $this->entry->getExtraField(WinZipAesExtraField::HEADER_ID);
+
+        if ($winZipExtra === null) {
+            throw new RuntimeException('$winZipExtra is null');
+        }
+        /** @psalm-var positive-int $saltSize */
+        $saltSize = $winZipExtra->getSaltSize();
+
+        try {
+            $salt = random_bytes($saltSize);
+        } catch (\Exception $e) {
+            throw new \RuntimeException('Oops, our server is bust and cannot generate any random data.', 1, $e);
+        }
+        $password = $this->entry->getPassword();
+
+        if ($password === null) {
+            throw new RuntimeException('$password is null');
+        }
+
+        return new WinZipAesContext(
+            $winZipExtra->getEncryptionStrength(),
+            $password,
+            $salt
+        );
     }
 }

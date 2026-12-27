@@ -158,7 +158,7 @@ final class WinZipAesExtraFieldTest extends TestCase
     public function testConstructUnsupportVendorVersion(): void
     {
         $this->expectException(InvalidArgumentException::class);
-        $this->expectExceptionMessage('Unsupport WinZip AES vendor version: 3');
+        $this->expectExceptionMessage('Unsupported WinZip AES vendor version: 3');
 
         new WinZipAesExtraField(
             3,
@@ -170,7 +170,7 @@ final class WinZipAesExtraFieldTest extends TestCase
     public function testSetterUnsupportVendorVersion(): void
     {
         $this->expectException(InvalidArgumentException::class);
-        $this->expectExceptionMessage('Unsupport WinZip AES vendor version: 3');
+        $this->expectExceptionMessage('Unsupported WinZip AES vendor version: 3');
 
         $extraField = new WinZipAesExtraField(
             WinZipAesExtraField::VERSION_AE1,
@@ -211,7 +211,7 @@ final class WinZipAesExtraFieldTest extends TestCase
     public function testConstructUnsupportKeyStrength(): void
     {
         $this->expectException(InvalidArgumentException::class);
-        $this->expectExceptionMessage('Key strength 16 not support value. Allow values: 1, 2, 3');
+        $this->expectExceptionMessage('Invalid key strength 16. Allowed values: 1, 2, 3');
 
         new WinZipAesExtraField(
             WinZipAesExtraField::VERSION_AE1,
@@ -226,7 +226,7 @@ final class WinZipAesExtraFieldTest extends TestCase
     public function testSetterUnsupportKeyStrength(): void
     {
         $this->expectException(InvalidArgumentException::class);
-        $this->expectExceptionMessage('Key strength 16 not support value. Allow values: 1, 2, 3');
+        $this->expectExceptionMessage('Invalid key strength 16. Allowed values: 1, 2, 3');
 
         new WinZipAesExtraField(
             WinZipAesExtraField::VERSION_AE1,

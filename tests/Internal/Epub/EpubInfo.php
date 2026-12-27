@@ -39,7 +39,7 @@ class EpubInfo
     /**
      * EpubInfo constructor.
      *
-     * @param $xmlContents
+     * @param mixed $xmlContents
      *
      * @throws ZipException
      */

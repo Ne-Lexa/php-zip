@@ -15,7 +15,7 @@ use PhpZip\Exception\RuntimeException;
 use PhpZip\Model\ZipEntry;
 
 /**
- * Encryption PKWARE Traditional Encryption.
+ * PKWARE traditional encryption filter.
  */
 class PKEncryptionStreamFilter extends \php_user_filter
 {
@@ -65,7 +65,11 @@ class PKEncryptionStreamFilter extends \php_user_filter
         // init keys
         $this->context = new PKCryptContext($password);
 
-        $crc = $entry->isDataDescriptorRequired() || $entry->getCrc() === ZipEntry::UNKNOWN
+        // Readers check the last header byte against the time if the data
+        // descriptor is used, even when the CRC is already known.
+        $crc = $entry->isDataDescriptorEnabled()
+            || $entry->isDataDescriptorRequired()
+            || $entry->getCrc() === ZipEntry::UNKNOWN
             ? ($entry->getDosTime() & 0x0000FFFF) << 16
             : $entry->getCrc();
 
@@ -99,6 +103,16 @@ class PKEncryptionStreamFilter extends \php_user_filter
      */
     public function filter($in, $out, &$consumed, $closing): int
     {
+        // Nothing is written for an entry without data, but the encryption header
+        // is still required.
+        if ($closing && $this->size === 0 && !$this->writeHeader) {
+            $this->writeHeader = true;
+            $header = $this->context->encryptString($this->headerBytes);
+            stream_bucket_append($out, stream_bucket_new($this->stream, $header));
+
+            return \PSFS_PASS_ON;
+        }
+
         while ($bucket = stream_bucket_make_writeable($in)) {
             $buffer = $bucket->data;
             $this->writeLength += $bucket->datalen;

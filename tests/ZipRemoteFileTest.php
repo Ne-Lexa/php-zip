@@ -47,7 +47,7 @@ class ZipRemoteFileTest extends ZipTestCase
 
         if ($fp === false) {
             static::markTestSkipped(
-                sprintf(
+                \sprintf(
                     'Could not fetch remote file: %s',
                     $fileUrl
                 )

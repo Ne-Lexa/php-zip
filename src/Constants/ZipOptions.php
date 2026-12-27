@@ -65,4 +65,23 @@ interface ZipOptions
      * @see https://josipfranjkovic.blogspot.com/2014/12/reading-local-files-from-facebooks.html
      */
     public const EXTRACT_SYMLINKS = 'extract_symlinks';
+
+    /**
+     * Maximum total size in bytes of the uncompressed data of the extracted entries.
+     *
+     * It is recommended for archives from untrusted sources, because a small archive
+     * can contain a huge amount of data. By default ({@see null}) there is no limit.
+     *
+     * @see ZipFile::extractTo()
+     */
+    public const MAX_EXTRACTED_SIZE = 'max_extracted_size';
+
+    /**
+     * Maximum number of the extracted entries, including directories.
+     *
+     * By default ({@see null}) there is no limit.
+     *
+     * @see ZipFile::extractTo()
+     */
+    public const MAX_EXTRACTED_ENTRIES = 'max_extracted_entries';
 }

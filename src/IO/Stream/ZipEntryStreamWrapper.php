@@ -119,7 +119,7 @@ final class ZipEntryStreamWrapper
         $zipData = $zipEntry->getData();
 
         if ($zipData === null) {
-            throw new ZipException(sprintf('No data for zip entry "%s"', $zipEntry->getName()));
+            throw new ZipException(\sprintf('No data for zip entry "%s"', $zipEntry->getName()));
         }
         $this->fp = $zipData->getDataAsStream();
 
@@ -239,7 +239,8 @@ final class ZipEntryStreamWrapper
      */
     public function stream_flush(): bool
     {
-        return fflush($this->fp);
+        // PHP may close the underlying stream first when a script ends
+        return \is_resource($this->fp) && fflush($this->fp);
     }
 
     /**

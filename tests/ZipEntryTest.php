@@ -744,7 +744,7 @@ class ZipEntryTest extends TestCase
     {
         $this->expectException(InvalidArgumentException::class);
         $this->expectExceptionMessage(
-            sprintf(
+            \sprintf(
                 'Invalid compression level. Minimum level %s. Maximum level %s',
                 ZipCompressionLevel::LEVEL_MIN,
                 ZipCompressionLevel::LEVEL_MAX
@@ -764,6 +764,41 @@ class ZipEntryTest extends TestCase
             [10],
             [100],
         ];
+    }
+
+    public function testReadOnlyAttribute(): void
+    {
+        $zipEntry = new ZipEntry('entry');
+        $zipEntry->setUnixMode(0100444);
+        static::assertSame(DosAttrs::DOS_READ_ONLY | DosAttrs::DOS_ARCHIVE, $zipEntry->getExternalAttributes() & 0xFF);
+
+        $zipEntry->setUnixMode(0100644);
+        static::assertSame(DosAttrs::DOS_ARCHIVE, $zipEntry->getExternalAttributes() & 0xFF);
+    }
+
+    /**
+     * The flags of the previous level must not remain.
+     */
+    public function testChangeCompressionLevel(): void
+    {
+        $levels = [
+            ZipCompressionLevel::MAXIMUM => GeneralPurposeBitFlag::COMPRESSION_FLAG1,
+            ZipCompressionLevel::FAST => GeneralPurposeBitFlag::COMPRESSION_FLAG2,
+            ZipCompressionLevel::NORMAL => 0,
+            ZipCompressionLevel::SUPER_FAST => GeneralPurposeBitFlag::COMPRESSION_FLAG1
+                | GeneralPurposeBitFlag::COMPRESSION_FLAG2,
+        ];
+
+        foreach ($levels as $previousLevel => $previousFlags) {
+            foreach ($levels as $level => $flags) {
+                $zipEntry = new ZipEntry('entry');
+                $zipEntry->setCompressionMethod(ZipCompressionMethod::DEFLATED);
+                $zipEntry->setCompressionLevel($previousLevel);
+                static::assertSame($previousFlags, $zipEntry->getGeneralPurposeBitFlags());
+                $zipEntry->setCompressionLevel($level);
+                static::assertSame($flags, $zipEntry->getGeneralPurposeBitFlags());
+            }
+        }
     }
 
     /**
@@ -819,16 +854,46 @@ class ZipEntryTest extends TestCase
         $zipEntry->setTime(ZipEntry::UNKNOWN);
         static::assertSame($zipEntry->getDosTime(), 0);
 
+        // January 1st, 1980 is the smallest date
         $zipEntry->setTime(0);
-        static::assertSame($zipEntry->getDosTime(), 0);
+        static::assertSame($zipEntry->getDosTime(), 0x00210000);
+    }
+
+    /**
+     * @dataProvider provideTimeOutOfDosRange
+     */
+    public function testTimeOutOfDosRange(string $time, string $expected): void
+    {
+        $zipEntry = new ZipEntry('entry');
+        $zipEntry->setTime((new \DateTimeImmutable($time))->getTimestamp());
+        static::assertSame($expected, date('Y-m-d H:i:s', $zipEntry->getTime()));
+    }
+
+    /**
+     * @return array<string, array{string, string}>
+     */
+    public function provideTimeOutOfDosRange(): array
+    {
+        return [
+            'before 1980' => ['1975-06-07 08:09:10', '1980-01-01 00:00:00'],
+            'the smallest' => ['1980-01-01 00:00:00', '1980-01-01 00:00:00'],
+            'the next one' => ['1980-01-01 00:00:02', '1980-01-01 00:00:02'],
+            'the largest' => ['2107-12-31 23:59:58', '2107-12-31 23:59:58'],
+            'after 2107' => ['2110-01-02 03:04:05', '2107-12-31 23:59:58'],
+        ];
+    }
+
+    public function testZeroDosTime(): void
+    {
+        $zipEntry = new ZipEntry('entry');
+        $zipEntry->setDosTime(0);
+        static::assertSame('1980-01-01 00:00:00', date('Y-m-d H:i:s', $zipEntry->getTime()));
     }
 
     /**
      * @dataProvider provideExternalAttributes
      *
      * @noinspection PhpTooManyParametersInspection
-     *
-     * @param ?int $externalAttr
      */
     public function testExternalAttributes(
         string $entryName,
@@ -1103,9 +1168,6 @@ class ZipEntryTest extends TestCase
 
     /**
      * @dataProvider provideEncryption
-     *
-     * @param ?string $password
-     * @param ?int    $encryptionMethod
      */
     public function testEncryption(?string $password, ?int $encryptionMethod, bool $encrypted, int $expectedEncryptionMethod): void
     {
@@ -1145,8 +1207,6 @@ class ZipEntryTest extends TestCase
 
     /**
      * @dataProvider provideEncryptionMethod
-     *
-     * @param ?int $encryptionMethod
      */
     public function testEncryptionMethod(
         ?int $encryptionMethod,
@@ -1209,7 +1269,7 @@ class ZipEntryTest extends TestCase
     public function testInvalidEncryptionMethod(int $encryptionMethod): void
     {
         $this->expectException(InvalidArgumentException::class);
-        $this->expectExceptionMessage(sprintf('Encryption method %d is not supported.', $encryptionMethod));
+        $this->expectExceptionMessage(\sprintf('Encryption method %d is not supported.', $encryptionMethod));
 
         $zipEntry = new ZipEntry('entry');
         $zipEntry->setEncryptionMethod($encryptionMethod);
@@ -1326,9 +1386,6 @@ class ZipEntryTest extends TestCase
 
     /**
      * @dataProvider provideExtraTime
-     *
-     * @param ?\DateTimeInterface $atime
-     * @param ?\DateTimeInterface $ctime
      */
     public function testMTimeATimeCTime(ExtraFieldsCollection $extraFieldsCollection, \DateTimeInterface $mtime, ?\DateTimeInterface $atime, ?\DateTimeInterface $ctime): void
     {

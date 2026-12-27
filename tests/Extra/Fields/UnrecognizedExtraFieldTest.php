@@ -47,7 +47,7 @@ final class UnrecognizedExtraFieldTest extends TestCase
     public function testUnpackLocalData(): void
     {
         $this->expectException(RuntimeException::class);
-        $this->expectExceptionMessage('Unsupport parse');
+        $this->expectExceptionMessage('Parsing is not supported for unrecognized extra fields.');
 
         UnrecognizedExtraField::unpackLocalFileData("\x01\x02");
     }
@@ -55,7 +55,7 @@ final class UnrecognizedExtraFieldTest extends TestCase
     public function testUnpackCentralDirData(): void
     {
         $this->expectException(RuntimeException::class);
-        $this->expectExceptionMessage('Unsupport parse');
+        $this->expectExceptionMessage('Parsing is not supported for unrecognized extra fields.');
 
         UnrecognizedExtraField::unpackCentralDirData("\x01\x02");
     }

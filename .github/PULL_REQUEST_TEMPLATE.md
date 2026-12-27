@@ -1,12 +1,12 @@
 | Q             | A
 | ------------- | ---
 | Bug fix?      | yes/no
-| New feature?  | yes/no <!-- don't forget to update CHANGELOG.md file -->
+| New feature?  | yes/no <!-- don't forget to describe the change in the release notes -->
 
 <!--
-Write a short README entry for your feature/bugfix here (replace this comment block.)
+Write a short description of your feature/bugfix here (replace this comment block).
 
-Do NOT send pull request to `master` branch.
-Please send to `develop` branch instead.
-Any PR to `master` branch will NOT be merged.
+Do NOT send a pull request to the `master` branch.
+Please send it to the `develop` branch instead.
+Any PR to the `master` branch will NOT be merged.
 -->

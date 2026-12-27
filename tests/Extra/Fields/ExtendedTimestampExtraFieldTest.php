@@ -27,10 +27,6 @@ final class ExtendedTimestampExtraFieldTest extends TestCase
      * @dataProvider provideExtraField
      *
      * @noinspection PhpTooManyParametersInspection
-     *
-     * @param ?int $modifyTime
-     * @param ?int $accessTime
-     * @param ?int $createTime
      */
     public function testExtraField(
         int $flags,

@@ -52,13 +52,13 @@ abstract class ZipFileSetTestCase extends ZipTestCase
 
             if (StringUtil::endsWith($name, '/')) {
                 if (!is_dir($fullName) && !mkdir($fullName, 0755, true) && !is_dir($fullName)) {
-                    throw new \RuntimeException(sprintf('Directory "%s" was not created', $fullName));
+                    throw new \RuntimeException(\sprintf('Directory "%s" was not created', $fullName));
                 }
             } else {
                 $dirname = \dirname($fullName);
 
                 if (!is_dir($dirname) && !mkdir($dirname, 0755, true) && !is_dir($dirname)) {
-                    throw new \RuntimeException(sprintf('Directory "%s" was not created', $dirname));
+                    throw new \RuntimeException(\sprintf('Directory "%s" was not created', $dirname));
                 }
                 file_put_contents($fullName, $content);
             }
@@ -83,7 +83,7 @@ abstract class ZipFileSetTestCase extends ZipTestCase
                 static::assertSame(
                     $zipFile[$zipEntryName],
                     $content,
-                    sprintf('The content of the entry "%s" is not as expected.', $zipEntryName)
+                    \sprintf('The content of the entry "%s" is not as expected.', $zipEntryName)
                 );
                 unset($actualResultFiles[$file]);
             } else {

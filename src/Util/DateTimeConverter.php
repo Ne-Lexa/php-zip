@@ -58,11 +58,13 @@ class DateTimeConverter
      */
     public static function msDosToUnix(int $dosTime): int
     {
-        if ($dosTime <= self::MIN_DOS_TIME) {
-            $dosTime = 0;
+        if ($dosTime < self::MIN_DOS_TIME) {
+            // the month and the day of a smaller value are zero
+            $dosTime = self::MIN_DOS_TIME;
         } elseif ($dosTime > self::MAX_DOS_TIME) {
             $dosTime = self::MAX_DOS_TIME;
         }
+
 //        date_default_timezone_set('UTC');
         return mktime(
             (($dosTime >> 11) & 0x1F),         // hours
@@ -91,19 +93,21 @@ class DateTimeConverter
         }
 
         $date = getdate($unixTimestamp);
-        $dosTime = (
+
+        if ($date['year'] < 1980) {
+            return self::MIN_DOS_TIME;
+        }
+
+        if ($date['year'] > 2107) {
+            return self::MAX_DOS_TIME;
+        }
+
+        return
             (($date['year'] - 1980) << 25)
             | ($date['mon'] << 21)
             | ($date['mday'] << 16)
             | ($date['hours'] << 11)
             | ($date['minutes'] << 5)
-            | ($date['seconds'] >> 1)
-        );
-
-        if ($dosTime <= self::MIN_DOS_TIME) {
-            $dosTime = 0;
-        }
-
-        return $dosTime;
+            | ($date['seconds'] >> 1);
     }
 }

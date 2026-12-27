@@ -29,6 +29,7 @@ use PhpZip\Model\Extra\Fields\AsiExtraField;
 use PhpZip\Model\Extra\Fields\ExtendedTimestampExtraField;
 use PhpZip\Model\Extra\Fields\NtfsExtraField;
 use PhpZip\Model\Extra\Fields\OldUnixExtraField;
+use PhpZip\Model\Extra\Fields\UnicodeCommentExtraField;
 use PhpZip\Model\Extra\Fields\UnicodePathExtraField;
 use PhpZip\Model\Extra\Fields\WinZipAesExtraField;
 use PhpZip\Model\Extra\ZipExtraField;
@@ -94,14 +95,14 @@ class ZipEntry
     private int $localHeaderOffset = 0;
 
     /**
-     * Collections of Extra Fields in Central Directory.
+     * Collections of extra fields in the central directory.
      * Keys from Header ID [int] and value Extra Field [ExtraField].
      */
     protected ExtraFieldsCollection $cdExtraFields;
 
     /**
-     * Collections of Extra Fields int local header.
-     * Keys from Header ID [int] and value Extra Field [ExtraField].
+     * Collections of extra fields in the local header.
+     * Keys are header IDs [int] and values are extra fields [ExtraField].
      */
     protected ExtraFieldsCollection $localExtraFields;
 
@@ -133,16 +134,11 @@ class ZipEntry
     }
 
     /**
-     * This method only internal use.
+     * This method is for internal use only.
      *
      * @internal
      *
      * @noinspection PhpTooManyParametersInspection
-     *
-     * @param ?string $comment
-     * @param ?string $charset
-     *
-     * @return ZipEntry
      */
     public static function create(
         string $name,
@@ -188,8 +184,6 @@ class ZipEntry
      *
      * @param string      $name    New entry name
      * @param string|null $charset Entry name charset
-     *
-     * @return ZipEntry
      */
     private function setName(string $name, ?string $charset = null): self
     {
@@ -228,10 +222,6 @@ class ZipEntry
 
     /**
      * @see DosCodePage::getCodePages()
-     *
-     * @param ?string $charset
-     *
-     * @return ZipEntry
      */
     public function setCharset(?string $charset = null): self
     {
@@ -260,9 +250,58 @@ class ZipEntry
         $newEntry = clone $this;
         $newEntry->setName($newName);
 
+        // The attributes contain the type and the permissions, they are reset
+        // only when a file becomes a directory or vice versa.
+        if ($newEntry->isDirectory === $this->isDirectory) {
+            $newEntry->externalAttributes = $this->externalAttributes;
+        }
+
         $newEntry->removeExtraField(UnicodePathExtraField::HEADER_ID);
 
         return $newEntry;
+    }
+
+    /**
+     * Replaces the raw header name with the value of the Info-ZIP Unicode Path extra field.
+     *
+     * Unlike {@see ZipEntry::rename()}, this method changes the entry in place, because
+     * the source data refers to this object, and keeps the external attributes.
+     *
+     * @internal
+     */
+    public function applyUnicodePath(string $unicodePath): void
+    {
+        $externalAttributes = $this->externalAttributes;
+        $this->setName($unicodePath);
+        $this->externalAttributes = $externalAttributes;
+
+        // The name is not limited to the old charset anymore, so the comment
+        // is written in UTF-8 too.
+        if (!StringUtil::isASCII($this->getComment())) {
+            $this->enableUtf8Name(true);
+        }
+
+        // The checksum in the extra field refers to the replaced name.
+        $this->removeExtraField(UnicodePathExtraField::HEADER_ID);
+    }
+
+    /**
+     * Replaces the raw comment with the value of the Info-ZIP Unicode Comment extra field.
+     *
+     * @internal
+     */
+    public function applyUnicodeComment(string $unicodeComment): void
+    {
+        // Both the name and the comment are written in UTF-8.
+        $this->setCharset(null);
+        $this->setComment($unicodeComment);
+
+        if (!StringUtil::isASCII($this->name)) {
+            $this->enableUtf8Name(true);
+        }
+
+        // The checksum in the extra field refers to the replaced comment.
+        $this->removeExtraField(UnicodeCommentExtraField::HEADER_ID);
     }
 
     /**
@@ -293,8 +332,6 @@ class ZipEntry
 
     /**
      * Set platform.
-     *
-     * @return ZipEntry
      */
     public function setCreatedOS(int $platform): self
     {
@@ -313,8 +350,6 @@ class ZipEntry
 
     /**
      * Set extracted OS.
-     *
-     * @return ZipEntry
      */
     public function setExtractedOS(int $platform): self
     {
@@ -335,9 +370,6 @@ class ZipEntry
         return $this->softwareVersion;
     }
 
-    /**
-     * @return ZipEntry
-     */
     public function setSoftwareVersion(int $softwareVersion): self
     {
         $this->softwareVersion = $softwareVersion;
@@ -379,8 +411,6 @@ class ZipEntry
 
     /**
      * Set version needed to extract.
-     *
-     * @return ZipEntry
      */
     public function setExtractVersion(int $version): self
     {
@@ -401,8 +431,6 @@ class ZipEntry
      * Sets the compressed size of this entry.
      *
      * @param int $compressedSize the Compressed Size
-     *
-     * @return ZipEntry
      *
      * @internal
      */
@@ -429,8 +457,6 @@ class ZipEntry
      *
      * @param int $uncompressedSize the (Uncompressed) Size
      *
-     * @return ZipEntry
-     *
      * @internal
      */
     public function setUncompressedSize(int $uncompressedSize): self
@@ -452,8 +478,6 @@ class ZipEntry
     }
 
     /**
-     * @return ZipEntry
-     *
      * @internal
      */
     public function setLocalHeaderOffset(int $localHeaderOffset): self
@@ -478,8 +502,6 @@ class ZipEntry
      * Sets the General Purpose Bit Flags.
      *
      * @param int $gpbf general purpose bit flags
-     *
-     * @return ZipEntry
      *
      * @internal
      */
@@ -512,9 +534,6 @@ class ZipEntry
         }
     }
 
-    /**
-     * @return ZipEntry
-     */
     private function setGeneralBitFlag(int $mask, bool $enable): self
     {
         if ($enable) {
@@ -570,8 +589,6 @@ class ZipEntry
     /**
      * Sets the encryption property to false and removes any other
      * encryption artifacts.
-     *
-     * @return ZipEntry
      */
     public function disableEncryption(): self
     {
@@ -586,8 +603,6 @@ class ZipEntry
 
     /**
      * Sets the encryption flag for this ZIP entry.
-     *
-     * @return ZipEntry
      */
     private function setEncrypted(bool $encrypted): self
     {
@@ -609,8 +624,6 @@ class ZipEntry
      *
      * @throws ZipUnsupportMethodException
      *
-     * @return ZipEntry
-     *
      * @see ZipCompressionMethod::STORED
      * @see ZipCompressionMethod::DEFLATED
      * @see ZipCompressionMethod::BZIP2
@@ -628,6 +641,19 @@ class ZipEntry
         $this->extractVersion = self::UNKNOWN;
 
         return $this;
+    }
+
+    /**
+     * Sets the actual compression method of a WinZip AES entry that is read
+     * from an archive. The method may be unsupported, as for other entries.
+     *
+     * @internal
+     */
+    public function applyWinZipAesExtraField(WinZipAesExtraField $extraField): void
+    {
+        $this->compressionMethod = $extraField->getCompressionMethod();
+        $this->updateCompressionLevel();
+        $this->setEncryptionMethod($extraField->getEncryptionMethod());
     }
 
     /**
@@ -652,8 +678,6 @@ class ZipEntry
 
     /**
      * Set Dos Time.
-     *
-     * @return ZipEntry
      */
     public function setDosTime(int $dosTime): self
     {
@@ -670,18 +694,47 @@ class ZipEntry
 
     /**
      * Set time from unix timestamp.
-     *
-     * @return ZipEntry
      */
     public function setTime(int $unixTimestamp): self
     {
         if ($unixTimestamp !== self::UNKNOWN) {
             $this->setDosTime(DateTimeConverter::unixToMsDos($unixTimestamp));
+            $this->updateExtraFieldsTime($unixTimestamp);
         } else {
             $this->dosTime = 0;
         }
 
         return $this;
+    }
+
+    /**
+     * The modification time in the extra fields is more exact, and it is used
+     * instead of the DOS time.
+     */
+    private function updateExtraFieldsTime(int $unixTimestamp): void
+    {
+        // the Unix fields contain signed 32-bit values
+        $unixTime = $unixTimestamp <= 0x7FFFFFFF ? $unixTimestamp : null;
+
+        foreach ([$this->localExtraFields, $this->cdExtraFields] as $extraFields) {
+            $ntfsExtra = $extraFields->get(NtfsExtraField::HEADER_ID);
+
+            if ($ntfsExtra instanceof NtfsExtraField) {
+                $ntfsExtra->setModifyDateTime(new \DateTimeImmutable('@' . $unixTimestamp));
+            }
+
+            $extendedExtra = $extraFields->get(ExtendedTimestampExtraField::HEADER_ID);
+
+            if ($extendedExtra instanceof ExtendedTimestampExtraField) {
+                $extendedExtra->setModifyTime($unixTime);
+            }
+
+            $oldUnixExtra = $extraFields->get(OldUnixExtraField::HEADER_ID);
+
+            if ($oldUnixExtra instanceof OldUnixExtraField) {
+                $oldUnixExtra->setModifyTime($unixTime);
+            }
+        }
     }
 
     /**
@@ -698,8 +751,6 @@ class ZipEntry
      * Sets the external file attributes.
      *
      * @param int $externalAttributes the external file attributes
-     *
-     * @return ZipEntry
      */
     public function setExternalAttributes(int $externalAttributes): self
     {
@@ -730,8 +781,6 @@ class ZipEntry
      * Sets the internal file attributes.
      *
      * @param int $internalAttributes the internal file attributes
-     *
-     * @return ZipEntry
      */
     public function setInternalAttributes(int $internalAttributes): self
     {
@@ -762,9 +811,6 @@ class ZipEntry
         return $this->cdExtraFields->get($headerId);
     }
 
-    /**
-     * @return ZipEntry
-     */
     public function setCdExtraFields(ExtraFieldsCollection $cdExtraFields): self
     {
         $this->cdExtraFields = $cdExtraFields;
@@ -782,9 +828,6 @@ class ZipEntry
         return $this->localExtraFields[$headerId];
     }
 
-    /**
-     * @return ZipEntry
-     */
     public function setLocalExtraFields(ExtraFieldsCollection $localExtraFields): self
     {
         $this->localExtraFields = $localExtraFields;
@@ -837,10 +880,6 @@ class ZipEntry
 
     /**
      * Set entry comment.
-     *
-     * @param ?string $comment
-     *
-     * @return ZipEntry
      */
     public function setComment(?string $comment): self
     {
@@ -866,7 +905,7 @@ class ZipEntry
     }
 
     /**
-     * Return crc32 content or 0 for WinZip AES v2.
+     * Returns the CRC32 of the content, or 0 for WinZip AES v2.
      */
     public function getCrc(): int
     {
@@ -875,8 +914,6 @@ class ZipEntry
 
     /**
      * Set crc32 content.
-     *
-     * @return ZipEntry
      *
      * @internal
      */
@@ -894,11 +931,6 @@ class ZipEntry
 
     /**
      * Set password and encryption method from entry.
-     *
-     * @param ?string $password
-     * @param ?int    $encryptionMethod
-     *
-     * @return ZipEntry
      */
     public function setPassword(?string $password, ?int $encryptionMethod = null): self
     {
@@ -936,10 +968,6 @@ class ZipEntry
      * @see ZipEncryptionMethod::WINZIP_AES_256
      * @see ZipEncryptionMethod::WINZIP_AES_192
      * @see ZipEncryptionMethod::WINZIP_AES_128
-     *
-     * @param ?int $encryptionMethod
-     *
-     * @return ZipEntry
      */
     public function setEncryptionMethod(?int $encryptionMethod): self
     {
@@ -947,6 +975,10 @@ class ZipEntry
 
         ZipEncryptionMethod::checkSupport($method);
         $this->encryptionMethod = $method;
+
+        if (!ZipEncryptionMethod::isWinZipAesMethod($method)) {
+            $this->removeExtraField(WinZipAesExtraField::HEADER_ID);
+        }
 
         $this->setEncrypted($this->encryptionMethod !== ZipEncryptionMethod::NONE);
         $this->extractVersion = self::UNKNOWN;
@@ -959,9 +991,6 @@ class ZipEntry
         return $this->compressionLevel;
     }
 
-    /**
-     * @return ZipEntry
-     */
     public function setCompressionLevel(int $compressionLevel): self
     {
         if ($compressionLevel === self::UNKNOWN) {
@@ -985,7 +1014,7 @@ class ZipEntry
     }
 
     /**
-     * Update general purpose bit flogs.
+     * Update the general purpose bit flags.
      */
     private function updateGbpfCompLevel(): void
     {
@@ -1006,11 +1035,11 @@ class ZipEntry
                     $bit1 = true;
                     $bit2 = true;
                     break;
-                // default is ZipCompressionLevel::NORMAL
+                    // default is ZipCompressionLevel::NORMAL
             }
 
-            $this->generalPurposeBitFlags |= ($bit1 ? GeneralPurposeBitFlag::COMPRESSION_FLAG1 : 0);
-            $this->generalPurposeBitFlags |= ($bit2 ? GeneralPurposeBitFlag::COMPRESSION_FLAG2 : 0);
+            $this->setGeneralBitFlag(GeneralPurposeBitFlag::COMPRESSION_FLAG1, $bit1);
+            $this->setGeneralBitFlag(GeneralPurposeBitFlag::COMPRESSION_FLAG2, $bit2);
         }
     }
 
@@ -1019,15 +1048,13 @@ class ZipEntry
      * unzip command.
      *
      * @param int $mode mode an int value
-     *
-     * @return ZipEntry
      */
     public function setUnixMode(int $mode): self
     {
         $this->setExternalAttributes(
             ($mode << 16)
             // MS-DOS read-only attribute
-            | (($mode & UnixStat::UNX_IWUSR) === 0 ? DosAttrs::DOS_HIDDEN : 0)
+            | (($mode & UnixStat::UNX_IWUSR) === 0 ? DosAttrs::DOS_READ_ONLY : 0)
             // MS-DOS directory flag
             | ($this->isDirectory() ? DosAttrs::DOS_DIRECTORY : DosAttrs::DOS_ARCHIVE)
         );
@@ -1037,7 +1064,7 @@ class ZipEntry
     }
 
     /**
-     * Unix permission.
+     * Unix permissions.
      *
      * @return int the unix permissions
      */
@@ -1111,7 +1138,7 @@ class ZipEntry
         try {
             return new \DateTimeImmutable('@' . $timestamp);
         } catch (\Exception $e) {
-            throw new RuntimeException('Error create DateTime object with timestamp ' . $timestamp, 1, $e);
+            throw new RuntimeException('Cannot create a DateTime object for timestamp ' . $timestamp, 1, $e);
         }
     }
 

@@ -12,12 +12,20 @@ declare(strict_types=1);
 namespace PhpZip\Tests\Internal;
 
 /**
- * Try to load using dummy stream.
+ * A dummy stream wrapper for testing.
  *
  * @see https://www.php.net/streamwrapper
  */
 class DummyFileSystemStream
 {
+    /**
+     * Stream context, assigned by PHP when the wrapper is registered.
+     * Declaring it prevents a dynamic property deprecation on PHP 8.2+.
+     *
+     * @var resource|null
+     */
+    public $context;
+
     /** @var resource */
     private $fp;
 

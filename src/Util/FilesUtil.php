@@ -11,6 +11,7 @@ declare(strict_types=1);
 
 namespace PhpZip\Util;
 
+use PhpZip\Exception\ZipException;
 use PhpZip\Util\Iterator\IgnoreFilesFilterIterator;
 use PhpZip\Util\Iterator\IgnoreFilesRecursiveFilterIterator;
 
@@ -21,6 +22,9 @@ use PhpZip\Util\Iterator\IgnoreFilesRecursiveFilterIterator;
  */
 final class FilesUtil
 {
+    /** @var int limit of symlinks in one path, the same as in Linux */
+    private const MAX_FOLLOWED_SYMLINKS = 40;
+
     /**
      * Is empty directory.
      *
@@ -57,11 +61,14 @@ final class FilesUtil
 
     /**
      * Convert glob pattern to regex pattern.
+     *
+     * The result has no delimiters and no anchors. The characters "~", "%"
+     * and "@" are escaped, so they can be used as the delimiter.
      */
     public static function convertGlobToRegEx(string $globPattern): string
     {
-        // Remove beginning and ending * globs because they're useless
-        $globPattern = trim($globPattern, '*');
+        // Successive asterisks mean the same as one, but slow down the regex
+        $globPattern = preg_replace('~(?<!\\\\)\*+~', '*', $globPattern);
         $escaping = false;
         $inCurrent = 0;
         $chars = str_split($globPattern);
@@ -82,12 +89,15 @@ final class FilesUtil
                 case '.':
                 case '(':
                 case ')':
+                case '[':
+                case ']':
                 case '+':
                 case '|':
                 case '^':
                 case '$':
                 case '@':
                 case '%':
+                case '~':
                     $regexPattern .= '\\' . $currentChar;
                     $escaping = false;
                     break;
@@ -105,7 +115,7 @@ final class FilesUtil
                     if ($escaping) {
                         $regexPattern .= '\\{';
                     } else {
-                        $regexPattern = '(';
+                        $regexPattern .= '(';
                         $inCurrent++;
                     }
                     $escaping = false;
@@ -116,9 +126,9 @@ final class FilesUtil
                         $regexPattern .= ')';
                         $inCurrent--;
                     } elseif ($escaping) {
-                        $regexPattern = '\\}';
+                        $regexPattern .= '\\}';
                     } else {
-                        $regexPattern = '}';
+                        $regexPattern .= '}';
                     }
                     $escaping = false;
                     break;
@@ -129,8 +139,9 @@ final class FilesUtil
                     } elseif ($escaping) {
                         $regexPattern .= '\\,';
                     } else {
-                        $regexPattern = ',';
+                        $regexPattern .= ',';
                     }
+                    $escaping = false;
                     break;
                 default:
                     $escaping = false;
@@ -250,14 +261,41 @@ final class FilesUtil
     /**
      * Normalizes zip path.
      *
+     * Treats both "/" and "\" as path separators, removes "." and ".."
+     * components and rejects absolute, drive-relative, UNC and stream-wrapper
+     * style names, so that a crafted archive cannot escape the extraction
+     * directory (Zip Slip). See issues #39, #100. Names that end with "\" or
+     * with a dot segment are rejected too, because they have no file name.
+     *
      * @param string $path Zip path
+     *
+     * @throws ZipException if the entry name is unsafe
      */
     public static function normalizeZipPath(string $path): string
     {
+        if (strpos($path, "\0") !== false) {
+            throw new ZipException(\sprintf('Invalid zip entry name "%s": contains NUL byte', $path));
+        }
+
+        // A Windows drive-relative name ("C:evil.txt", "C:\dir\file.txt"),
+        // a UNC path ("\\server\share\file") or a stream-wrapper-like name
+        // would bypass the extraction directory when joined with it.
+        if (preg_match('#^([A-Za-z]:|\\\\\\\\|[A-Za-z0-9+.-]+://)#', $path) === 1) {
+            throw new ZipException(\sprintf('Invalid zip entry name "%s": absolute or unsafe path', $path));
+        }
+
+        // Without the last component the entry would be written under the name
+        // of its parent: "shell.php/." as "shell.php". Directories end with "/".
+        if (preg_match('#(^|[/\\\\])\.\.?$|\\\\$#D', $path) === 1) {
+            throw new ZipException(\sprintf('Invalid zip entry name "%s": no file name', $path));
+        }
+
+        $parts = preg_split('#[/\\\\]#', $path);
+
         return implode(
             \DIRECTORY_SEPARATOR,
             array_filter(
-                explode('/', $path),
+                $parts === false ? [] : $parts,
                 static fn ($part) => $part !== '.' && $part !== '..'
             )
         );
@@ -287,7 +325,104 @@ final class FilesUtil
             return file_put_contents($path, $target) !== false;
         }
 
+        // PHP follows an existing dangling link and would create the new one in
+        // another directory, where its relative target has another meaning.
+        if (is_link($path)) {
+            return false;
+        }
+
         return symlink($target, $path);
+    }
+
+    /**
+     * Checks that a symlink target stays inside the given extraction root.
+     * See issue #101.
+     *
+     * The target is resolved the way the operating system does it: ".." is
+     * applied to the directory a link leads to, not to the link name. A ".."
+     * after a component that does not exist is rejected, because the result
+     * depends on what is created there later. In this case the path of the
+     * component is returned in $missingPath, and the check can be repeated
+     * after this path has been created.
+     *
+     * @param string      $target       the raw symlink target stored in the zip entry
+     * @param string      $linkPath     the filesystem path of the link being created
+     * @param string      $rootRealPath the realpath of the extraction directory
+     * @param string|null $missingPath  the path that must exist to resolve the target
+     */
+    public static function isSymlinkTargetInsideRoot(
+        string $target,
+        string $linkPath,
+        string $rootRealPath,
+        ?string &$missingPath = null
+    ): bool {
+        $missingPath = null;
+        $rootRealPath = rtrim($rootRealPath, '/');
+
+        if ($rootRealPath === ''
+            || $target === ''
+            || \strlen($target) > \PHP_MAXPATHLEN
+            || strpos($target, "\0") !== false
+            || self::isAbsolutePath($target)
+            // "\" is a part of the name here, but a separator on Windows
+            || preg_match('#(^|[/\\\\])\.\.\\\\|\\\\\.\.([/\\\\]|$)#', $target) === 1
+        ) {
+            return false;
+        }
+
+        $path = realpath(\dirname($linkPath));
+
+        if ($path === false) {
+            return false;
+        }
+
+        $path = rtrim($path, '/');
+        $parts = explode('/', $target);
+        $firstMissingPath = null;
+        $followedLinks = 0;
+
+        while ($parts !== []) {
+            $part = array_shift($parts);
+
+            if ($part === '' || $part === '.') {
+                continue;
+            }
+
+            if ($part === '..') {
+                if ($firstMissingPath !== null) {
+                    $missingPath = $firstMissingPath;
+
+                    return false;
+                }
+
+                if (!is_dir($path . '/')) {
+                    return false;
+                }
+                $path = substr($path, 0, (int) strrpos($path, '/'));
+
+                continue;
+            }
+
+            $path .= '/' . $part;
+
+            if ($firstMissingPath !== null) {
+                continue;
+            }
+
+            if (is_link($path)) {
+                $linkTarget = readlink($path);
+
+                if ($linkTarget === false || ++$followedLinks > self::MAX_FOLLOWED_SYMLINKS) {
+                    return false;
+                }
+                $path = $linkTarget[0] === '/' ? '' : substr($path, 0, (int) strrpos($path, '/'));
+                $parts = array_merge(explode('/', $linkTarget), $parts);
+            } elseif (!file_exists($path)) {
+                $firstMissingPath = $path;
+            }
+        }
+
+        return $path === $rootRealPath || strpos($path, $rootRealPath . '/') === 0;
     }
 
     public static function isBadCompressionFile(string $file): bool

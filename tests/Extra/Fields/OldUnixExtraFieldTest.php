@@ -28,11 +28,6 @@ final class OldUnixExtraFieldTest extends TestCase
      *
      * @noinspection PhpTooManyParametersInspection
      *
-     * @param ?int $accessTime
-     * @param ?int $modifyTime
-     * @param ?int $uid
-     * @param ?int $gid
-     *
      * @throws \Exception
      */
     public function testExtraField(

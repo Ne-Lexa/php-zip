@@ -18,8 +18,6 @@ use PhpZip\Model\Extra\Fields\AbstractUnicodeExtraField;
 abstract class AbstractUnicodeExtraFieldTest extends TestCase
 {
     /**
-     * @return string|AbstractUnicodeExtraField
-     *
      * @psalm-var class-string<AbstractUnicodeExtraField>
      */
     abstract protected function getUnicodeExtraFieldClassName();

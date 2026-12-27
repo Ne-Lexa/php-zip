@@ -15,7 +15,7 @@ use PhpZip\Exception\ZipAuthenticationException;
 use PhpZip\Model\ZipEntry;
 
 /**
- * Decryption PKWARE Traditional Encryption.
+ * PKWARE traditional encryption decryption filter.
  */
 class PKDecryptionStreamFilter extends \php_user_filter
 {
@@ -62,11 +62,7 @@ class PKDecryptionStreamFilter extends \php_user_filter
         $this->context = new PKCryptContext($password);
 
         // init check byte
-        if ($entry->isDataDescriptorEnabled()) {
-            $this->checkByte = ($entry->getDosTime() >> 8) & 0xFF;
-        } else {
-            $this->checkByte = ($entry->getCrc() >> 24) & 0xFF;
-        }
+        $this->checkByte = PKCryptContext::getCheckByte($entry);
 
         $this->readLength = 0;
         $this->readHeader = false;
@@ -78,6 +74,7 @@ class PKDecryptionStreamFilter extends \php_user_filter
      * Decryption filter.
      *
      * @todo USE FFI in php 7.4
+     *
      * @noinspection PhpDocSignatureInspection
      *
      * @param mixed $in
@@ -94,14 +91,16 @@ class PKDecryptionStreamFilter extends \php_user_filter
             $this->readLength += $bucket->datalen;
 
             if ($this->readLength > $this->size) {
-                $buffer = substr($buffer, 0, $this->size - $this->readLength);
+                // the bucket may lie entirely behind the end of the entry data
+                $excess = min($bucket->datalen, $this->readLength - $this->size);
+                $buffer = (string) substr($buffer, 0, $bucket->datalen - $excess);
             }
 
             if (!$this->readHeader) {
                 $header = substr($buffer, 0, PKCryptContext::STD_DEC_HDR_SIZE);
                 $this->context->checkHeader($header, $this->checkByte);
 
-                $buffer = substr($buffer, PKCryptContext::STD_DEC_HDR_SIZE);
+                $buffer = (string) substr($buffer, PKCryptContext::STD_DEC_HDR_SIZE);
                 $this->readHeader = true;
             }
 

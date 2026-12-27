@@ -35,6 +35,7 @@ class ZipPasswordTest extends ZipFileSetTestCase
      *
      * @throws ZipException
      * @throws \Exception
+     *
      * @noinspection PhpRedundantCatchClauseInspection
      */
     public function testSetPassword(): void
