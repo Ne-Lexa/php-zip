@@ -913,7 +913,8 @@ class ZipWriter
         $centralDirectoryOffset += $this->startOffset;
         $cdEntriesCount = \count($this->zipContainer);
 
-        $cdEntriesZip64 = $cdEntriesCount > 0xFFFF;
+        // 0xFFFF means that the number is stored in the ZIP64 record
+        $cdEntriesZip64 = $cdEntriesCount >= 0xFFFF;
         $cdSizeZip64 = $centralDirectorySize > ZipConstants::ZIP64_MAGIC;
         $cdOffsetZip64 = $centralDirectoryOffset > ZipConstants::ZIP64_MAGIC;
 
