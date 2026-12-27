@@ -14,7 +14,6 @@ namespace PhpZip\IO\Filter\Cipher\Pkware;
 use PhpZip\Exception\RuntimeException;
 use PhpZip\Exception\ZipAuthenticationException;
 use PhpZip\Model\ZipEntry;
-use PhpZip\Util\MathUtil;
 
 /**
  * Traditional PKWARE Encryption Engine.
@@ -290,8 +289,12 @@ class PKCryptContext
         0x2D02EF8D,
     ];
 
-    /** @var array encryption keys */
-    private array $keys;
+    /** @var array{int, int, int} unsigned 32-bit encryption keys */
+    private array $keys = [
+        305419896,
+        591751049,
+        878082192,
+    ];
 
     /**
      * Returns the expected last byte of the encryption header, readers use it
@@ -313,15 +316,14 @@ class PKCryptContext
             throw new RuntimeException('Traditional PKWARE Encryption is not supported in 32-bit PHP.');
         }
 
-        $this->keys = [
-            305419896,
-            591751049,
-            878082192,
-        ];
+        [$key0, $key1, $key2] = $this->keys;
 
         foreach (unpack('C*', $password) as $byte) {
-            $this->updateKeys($byte);
+            $key0 = ($key0 >> 8) ^ self::CRC_TABLE[($key0 ^ $byte) & 0xFF];
+            $key1 = (($key1 + ($key0 & 0xFF)) * 134775813 + 1) & 0xFFFFFFFF;
+            $key2 = ($key2 >> 8) ^ self::CRC_TABLE[($key2 ^ ($key1 >> 24)) & 0xFF];
         }
+        $this->keys = [$key0, $key1, $key2];
     }
 
     /**
@@ -329,76 +331,51 @@ class PKCryptContext
      */
     public function checkHeader(string $header, int $checkByte): void
     {
-        $byte = 0;
+        $decrypted = $this->decryptString($header);
 
-        foreach (unpack('C*', $header) as $byte) {
-            $byte = ($byte ^ $this->decryptByte()) & 0xFF;
-            $this->updateKeys($byte);
-        }
-
-        if ($byte !== $checkByte) {
+        if ($decrypted === '' || \ord($decrypted[\strlen($decrypted) - 1]) !== $checkByte) {
             throw new ZipAuthenticationException('Invalid password');
         }
     }
 
+    /**
+     * The steps of the cipher are not moved to separate methods, as calls for
+     * every byte take most of the time. See section 6.1 of the specification.
+     */
     public function decryptString(string $content): string
     {
-        $decryptContent = '';
+        $result = '';
+        $table = self::CRC_TABLE;
+        [$key0, $key1, $key2] = $this->keys;
 
         foreach (unpack('C*', $content) as $byte) {
-            $byte = ($byte ^ $this->decryptByte()) & 0xFF;
-            $this->updateKeys($byte);
-            $decryptContent .= \chr($byte);
+            $temp = ($key2 | 2) & 0xFFFF;
+            $byte ^= (($temp * ($temp ^ 1)) >> 8) & 0xFF;
+            $result .= \chr($byte);
+            $key0 = ($key0 >> 8) ^ $table[($key0 ^ $byte) & 0xFF];
+            $key1 = (($key1 + ($key0 & 0xFF)) * 134775813 + 1) & 0xFFFFFFFF;
+            $key2 = ($key2 >> 8) ^ $table[($key2 ^ ($key1 >> 24)) & 0xFF];
         }
+        $this->keys = [$key0, $key1, $key2];
 
-        return $decryptContent;
-    }
-
-    /**
-     * Decrypt byte.
-     */
-    private function decryptByte(): int
-    {
-        $temp = $this->keys[2] | 2;
-
-        return (($temp * ($temp ^ 1)) >> 8) & 0xFFFFFF;
-    }
-
-    /**
-     * Update keys.
-     */
-    private function updateKeys(int $charAt): void
-    {
-        $this->keys[0] = $this->crc32($this->keys[0], $charAt);
-        $this->keys[1] += ($this->keys[0] & 0xFF);
-        $this->keys[1] = MathUtil::toSignedInt32($this->keys[1] * 134775813 + 1);
-        $this->keys[2] = MathUtil::toSignedInt32($this->crc32($this->keys[2], ($this->keys[1] >> 24) & 0xFF));
-    }
-
-    /**
-     * Update the CRC.
-     */
-    private function crc32(int $oldCrc, int $charAt): int
-    {
-        return (($oldCrc >> 8) & 0xFFFFFF) ^ self::CRC_TABLE[($oldCrc ^ $charAt) & 0xFF];
+        return $result;
     }
 
     public function encryptString(string $content): string
     {
-        $encryptContent = '';
+        $result = '';
+        $table = self::CRC_TABLE;
+        [$key0, $key1, $key2] = $this->keys;
 
-        foreach (unpack('C*', $content) as $val) {
-            $encryptContent .= pack('c', $this->encryptByte($val));
+        foreach (unpack('C*', $content) as $byte) {
+            $temp = ($key2 | 2) & 0xFFFF;
+            $result .= \chr($byte ^ ((($temp * ($temp ^ 1)) >> 8) & 0xFF));
+            $key0 = ($key0 >> 8) ^ $table[($key0 ^ $byte) & 0xFF];
+            $key1 = (($key1 + ($key0 & 0xFF)) * 134775813 + 1) & 0xFFFFFFFF;
+            $key2 = ($key2 >> 8) ^ $table[($key2 ^ ($key1 >> 24)) & 0xFF];
         }
+        $this->keys = [$key0, $key1, $key2];
 
-        return $encryptContent;
-    }
-
-    private function encryptByte(int $byte): int
-    {
-        $tempVal = $byte ^ $this->decryptByte() & 0xFF;
-        $this->updateKeys($byte);
-
-        return $tempVal;
+        return $result;
     }
 }
