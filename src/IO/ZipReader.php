@@ -44,6 +44,12 @@ class ZipReader
     /** @var int number of successive empty reads after which the stream is considered broken */
     private const MAX_EMPTY_READS = 100;
 
+    /**
+     * @var string The name of an entry is empty if its data came from standard
+     *             input. Info-ZIP uses the same name for such data.
+     */
+    private const NAME_OF_UNNAMED_ENTRY = '-';
+
     /** @var int file size */
     protected int $size;
 
@@ -504,6 +510,10 @@ class ZipReader
             if ($comment !== null) {
                 $comment = DosCodePage::toUTF8($comment, $charset);
             }
+        }
+
+        if ($name === '') {
+            $name = self::NAME_OF_UNNAMED_ENTRY;
         }
 
         if (ltrim($name, '\\/') === '') {

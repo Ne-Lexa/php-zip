@@ -219,6 +219,22 @@ final class ZipFormatTest extends ZipTestCase
     }
 
     /**
+     * The name is empty if the data came from standard input, see 4.4.17.1.
+     */
+    public function testEntryWithoutName(): void
+    {
+        $zipFile = new ZipFile();
+        $zipFile->openFromString(self::buildArchive([
+            ['name' => '', 'data' => 'input'],
+            ['name' => 'b.txt', 'data' => 'B'],
+        ]));
+        self::assertSame(['-', 'b.txt'], $zipFile->getListFiles());
+        self::assertSame('input', $zipFile['-']);
+        self::assertSame('B', $zipFile['b.txt']);
+        $zipFile->close();
+    }
+
+    /**
      * Damaged headers must be reported by ZipException only.
      */
     public function testDamagedHeaders(): void
