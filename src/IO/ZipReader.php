@@ -222,18 +222,29 @@ class ZipReader
     {
         $max = $this->size - ZipConstants::END_CD_MIN_LEN;
         $min = $max >= 0xFFFF ? $max - 0xFFFF : 0;
-        // Search for End of central directory record.
-        for ($position = $max; $position >= $min; $position--) {
-            fseek($this->inStream, $position);
-            // end of central dir signature    4 bytes  (0x06054b50)
-            if (unpack('V', fread($this->inStream, 4))[1] !== ZipConstants::END_CD) {
-                continue;
-            }
+        fseek($this->inStream, $min);
+        $buffer = $this->readSourceData($this->size - $min);
+        // end of central dir signature    4 bytes  (0x06054b50)
+        $signature = pack('V', ZipConstants::END_CD);
+        $found = null;
+        $offset = \strlen($buffer) - ZipConstants::END_CD_MIN_LEN;
 
-            return true;
+        // Search for End of central directory record from the end.
+        while ($offset >= 0 && ($position = strrpos(substr($buffer, 0, $offset + 4), $signature)) !== false) {
+            $commentLength = unpack('v', substr($buffer, $position + 20, 2))[1];
+
+            if ($position + ZipConstants::END_CD_MIN_LEN + $commentLength === \strlen($buffer)) {
+                $found = $position;
+
+                break;
+            }
+            // The signature may be a part of the archive comment. The length is
+            // also wrong if there is other data after the archive.
+            $found ??= $position;
+            $offset = $position - 1;
         }
 
-        return false;
+        return $found !== null && fseek($this->inStream, $min + $found + 4) === 0;
     }
 
     /**

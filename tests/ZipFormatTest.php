@@ -123,6 +123,44 @@ final class ZipFormatTest extends ZipTestCase
     }
 
     /**
+     * @dataProvider provideArchiveComments
+     */
+    public function testSignatureInArchiveComment(string $comment): void
+    {
+        $data = self::buildArchive([['name' => 'a.txt', 'data' => 'A']], ['comment' => $comment]);
+
+        $zipFile = new ZipFile();
+        $zipFile->openFromString($data);
+        self::assertSame($comment, $zipFile->getArchiveComment());
+        self::assertSame('A', $zipFile['a.txt']);
+        $zipFile->close();
+    }
+
+    /**
+     * @return array<string, array{string}>
+     */
+    public function provideArchiveComments(): array
+    {
+        return [
+            'one signature' => ["see PK\x05\x06 here, and some more text"],
+            'many signatures' => [str_repeat("PK\x05\x06", 1000)],
+            'at the end' => ["a long comment with the signature PK\x05\x06"],
+            'maximum length' => [str_repeat('c', 0xFFFF)],
+        ];
+    }
+
+    /**
+     * Data after the archive is allowed, as before.
+     */
+    public function testDataAfterArchive(): void
+    {
+        $zipFile = new ZipFile();
+        $zipFile->openFromString(self::buildArchive([['name' => 'a.txt', 'data' => 'A']]) . 'other data');
+        self::assertSame('A', $zipFile['a.txt']);
+        $zipFile->close();
+    }
+
+    /**
      * Damaged headers must be reported by ZipException only.
      */
     public function testDamagedHeaders(): void
