@@ -40,6 +40,9 @@ class ZipWriter
     /** @var string|null the first error of the current write operation */
     private ?string $writeError = null;
 
+    /** @var int position of a temporary stream in the output stream */
+    private int $startOffset = 0;
+
     public function __construct(ZipContainer $container)
     {
         // we clone the container so that the changes made to
@@ -78,7 +81,12 @@ class ZipWriter
 
         try {
             $this->beforeWrite();
-            $this->writeArchive($outStream);
+
+            if ($this->isRewritable($outStream)) {
+                $this->writeArchive($outStream);
+            } else {
+                $this->writeArchiveThroughTemp($outStream);
+            }
         } finally {
             restore_error_handler();
         }
@@ -96,6 +104,63 @@ class ZipWriter
         $this->writeCentralDirectoryBlock($outStream);
         $cdSize = ftell($outStream) - $cdOffset;
         $this->writeEndOfCentralDirectoryBlock($outStream, $cdOffset, $cdSize);
+    }
+
+    /**
+     * Returns whether the headers can be updated after the data is written.
+     *
+     * @param resource $outStream
+     */
+    private function isRewritable($outStream): bool
+    {
+        $meta = stream_get_meta_data($outStream);
+
+        return $meta['seekable']
+            // everything is written to the end of the stream in this mode
+            && strpos($meta['mode'], 'a') !== 0
+            // the end of the stream is taken for the end of the written data
+            && (fstat($outStream)['size'] ?? 0) <= ftell($outStream);
+    }
+
+    /**
+     * @param resource $outStream
+     *
+     * @throws ZipException
+     */
+    private function writeArchiveThroughTemp($outStream): void
+    {
+        $meta = stream_get_meta_data($outStream);
+        $isAppend = strpos($meta['mode'], 'a') === 0;
+
+        if ($meta['seekable']) {
+            // offsets are counted from the beginning of the file
+            $this->startOffset = $isAppend ? fstat($outStream)['size'] : ftell($outStream);
+        }
+        $tempStream = fopen('php://temp', 'w+b');
+
+        try {
+            $this->writeArchive($tempStream);
+            $size = ftell($tempStream);
+            rewind($tempStream);
+            $copied = stream_copy_to_stream($tempStream, $outStream);
+            $this->checkWriteError();
+
+            if ($copied !== $size) {
+                throw new ZipException('Cannot write the archive.');
+            }
+        } finally {
+            $this->startOffset = 0;
+            fclose($tempStream);
+        }
+
+        if (
+            $meta['seekable']
+            && !$isAppend
+            && \in_array($meta['wrapper_type'] ?? '', ['plainfile', 'PHP'], true)
+        ) {
+            // the previous contents after the archive would hide its end
+            ftruncate($outStream, ftell($outStream));
+        }
     }
 
     /**
@@ -721,7 +786,7 @@ class ZipWriter
     {
         $compressedSize = $entry->getCompressedSize();
         $uncompressedSize = $entry->getUncompressedSize();
-        $localHeaderOffset = $entry->getLocalHeaderOffset();
+        $localHeaderOffset = $this->startOffset + $entry->getLocalHeaderOffset();
 
         $entry->getCdExtraFields()->remove(Zip64ExtraField::HEADER_ID);
 
@@ -842,6 +907,7 @@ class ZipWriter
         int $centralDirectoryOffset,
         int $centralDirectorySize
     ): void {
+        $centralDirectoryOffset += $this->startOffset;
         $cdEntriesCount = \count($this->zipContainer);
 
         $cdEntriesZip64 = $cdEntriesCount > 0xFFFF;
@@ -853,7 +919,7 @@ class ZipWriter
             || $cdOffsetZip64;
 
         if ($zip64Required) {
-            $zip64EndOfCentralDirectoryOffset = ftell($outStream);
+            $zip64EndOfCentralDirectoryOffset = $this->startOffset + ftell($outStream);
 
             // find max software version, version needed to extract and most common platform
             [$softwareVersion, $versionNeededToExtract] = array_reduce(
