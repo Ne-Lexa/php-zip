@@ -173,15 +173,6 @@ class ZipReader
             substr($buffer, 0, 18)
         );
 
-        if (
-            $diskNo !== 0
-            || $cdDiskNo !== 0
-            || $cdEntriesDisk !== $cdEntries
-        ) {
-            throw new ZipException(
-                'ZIP file spanning/splitting is not supported!'
-            );
-        }
         $comment = null;
 
         if ($commentLength > 0) {
@@ -206,6 +197,18 @@ class ZipReader
             $endCentralDirectory = $this->readZip64EndOfCentralDirectory($positionECD);
             $endCentralDirectory->setComment($comment);
         } else {
+            // In a ZIP64 archive these fields may contain 0xFFFF, and the
+            // values of the ZIP64 record are used and checked instead.
+            if (
+                $diskNo !== 0
+                || $cdDiskNo !== 0
+                || $cdEntriesDisk !== $cdEntries
+            ) {
+                throw new ZipException(
+                    'ZIP file spanning/splitting is not supported!'
+                );
+            }
+
             $endCentralDirectory = new EndOfCentralDirectory(
                 $cdEntries,
                 $cdPos,
@@ -468,7 +471,8 @@ class ZipReader
             self::readBytes($stream, 42)
         );
 
-        if ($diskNumberStart !== 0) {
+        // 0xFFFF means that the number is stored in the ZIP64 extra field
+        if ($diskNumberStart !== 0 && $diskNumberStart !== 0xFFFF) {
             throw new ZipException('ZIP file spanning/splitting is not supported!');
         }
 
@@ -525,6 +529,8 @@ class ZipReader
             $fallbackCharset
         );
 
+        $extraZip64 = null;
+
         if ($extraFieldLength > 0) {
             $this->parseExtraFields(
                 $extra,
@@ -537,6 +543,10 @@ class ZipReader
             if ($extraZip64 !== null) {
                 $this->handleZip64Extra($extraZip64, $zipEntry);
             }
+        }
+
+        if ($diskNumberStart === 0xFFFF && ($extraZip64 === null || $extraZip64->getDiskStart() !== 0)) {
+            throw new ZipException('ZIP file spanning/splitting is not supported!');
         }
 
         $this->loadLocalExtraFields($zipEntry);

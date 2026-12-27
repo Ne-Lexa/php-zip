@@ -161,6 +161,64 @@ final class ZipFormatTest extends ZipTestCase
     }
 
     /**
+     * All fields that are replaced by the ZIP64 records have the maximum
+     * value, see sections 4.4.13 and 4.4.19 - 4.4.24.
+     */
+    public function testZip64DiskNumbers(): void
+    {
+        $entry = [
+            'name' => 'a.txt',
+            'data' => 'A',
+            'disk' => 0xFFFF,
+            'extra' => pack('vvV', Zip64ExtraField::HEADER_ID, 4, 0),
+        ];
+        $end = [
+            'zip64' => true,
+            'disk' => 0xFFFF,
+            'entries' => 0xFFFF,
+            'size' => 0xFFFFFFFF,
+            'offset' => 0xFFFFFFFF,
+        ];
+
+        $zipFile = new ZipFile();
+        $zipFile->openFromString(self::buildArchive([$entry], $end));
+        self::assertSame('A', $zipFile['a.txt']);
+        $zipFile->close();
+    }
+
+    /**
+     * @dataProvider provideSplitArchives
+     *
+     * @param array<string, mixed> $entry
+     * @param array<string, mixed> $end
+     */
+    public function testSplitArchive(array $entry, array $end): void
+    {
+        $data = self::buildArchive([$entry + ['name' => 'a.txt', 'data' => 'A']], $end);
+
+        $this->expectException(ZipException::class);
+        $this->expectExceptionMessage('spanning/splitting is not supported');
+        (new ZipFile())->openFromString($data);
+    }
+
+    /**
+     * @return array<string, array{array<string, mixed>, array<string, mixed>}>
+     */
+    public function provideSplitArchives(): array
+    {
+        return [
+            'disk of the archive' => [[], ['disk' => 1]],
+            'maximum disk without ZIP64' => [[], ['disk' => 0xFFFF]],
+            'disk of the entry' => [['disk' => 1], []],
+            'maximum disk of the entry without ZIP64' => [['disk' => 0xFFFF], []],
+            'disk of the entry in ZIP64' => [
+                ['disk' => 0xFFFF, 'extra' => pack('vvV', Zip64ExtraField::HEADER_ID, 4, 1)],
+                ['zip64' => true],
+            ],
+        ];
+    }
+
+    /**
      * Damaged headers must be reported by ZipException only.
      */
     public function testDamagedHeaders(): void
