@@ -127,6 +127,53 @@ final class ExtractLimitsTest extends ZipTestCase
     }
 
     /**
+     * @dataProvider provideGrownData
+     *
+     * @throws ZipException
+     */
+    public function testDataHasGrownAfterItWasAdded(string $source, int $contentsSize, bool $isExtracted): void
+    {
+        self::assertTrue(mkdir($this->outputDirname, 0755, true));
+        file_put_contents($this->outputFilename, str_repeat('a', 5));
+        $stream = fopen($this->outputFilename, 'r+b');
+        self::assertIsResource($stream);
+
+        $zipFile = new ZipFile();
+
+        if ($source === 'file') {
+            $zipFile->addFile($this->outputFilename, 'a');
+        } else {
+            $zipFile->addFromStream($stream, 'a');
+        }
+
+        if ($source === 'symlink') {
+            $zipFile->getEntry('a')->setUnixMode(0120777);
+        }
+        file_put_contents($this->outputFilename, str_repeat('a', $contentsSize));
+
+        try {
+            $zipFile->extractTo($this->outputDirname, null, [ZipOptions::MAX_EXTRACTED_SIZE => 5]);
+            self::assertTrue($isExtracted, 'The limit is ignored');
+            self::assertStringEqualsFile($this->outputDirname . '/a', str_repeat('a', $contentsSize));
+        } catch (ZipException $e) {
+            self::assertFalse($isExtracted, $e->getMessage());
+            self::assertSame(['.', '..'], scandir($this->outputDirname));
+        }
+    }
+
+    /**
+     * @return \Generator<string, array{string, int, bool}>
+     */
+    public function provideGrownData(): \Generator
+    {
+        foreach (['stream', 'file', 'symlink'] as $source) {
+            yield $source . ', same size' => [$source, 5, true];
+            yield $source . ', one more byte' => [$source, 6, false];
+            yield $source . ', much more data' => [$source, 100000, false];
+        }
+    }
+
+    /**
      * All blocks of a small BZIP2 entry must not be decompressed at once.
      *
      * @dataProvider provideBzip2Sources

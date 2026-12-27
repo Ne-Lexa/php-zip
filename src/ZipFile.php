@@ -29,6 +29,7 @@ use PhpZip\Model\Data\ZipNewData;
 use PhpZip\Model\Data\ZipSourceFileData;
 use PhpZip\Model\ImmutableZipContainer;
 use PhpZip\Model\ZipContainer;
+use PhpZip\Model\ZipData;
 use PhpZip\Model\ZipEntry;
 use PhpZip\Model\ZipEntryMatcher;
 use PhpZip\Util\FilesUtil;
@@ -359,6 +360,8 @@ class ZipFile implements \Countable, \ArrayAccess, \Iterator
             $options[ZipOptions::MAX_EXTRACTED_ENTRIES]
         );
 
+        $isSizeLimited = $options[ZipOptions::MAX_EXTRACTED_SIZE] !== null;
+
         if (empty($zipEntries)) {
             return $this;
         }
@@ -424,7 +427,12 @@ class ZipFile implements \Countable, \ArrayAccess, \Iterator
             }
 
             if ($entry->isUnixSymlink()) {
-                $symlinks[$file] = $zipData->getDataAsString();
+                $target = $zipData->getDataAsString();
+
+                if ($isSizeLimited && \strlen($target) > self::getExpectedSize($entry)) {
+                    throw self::createSizeChangedException($entry);
+                }
+                $symlinks[$file] = $target;
 
                 continue;
             }
@@ -451,8 +459,13 @@ class ZipFile implements \Countable, \ArrayAccess, \Iterator
             }
 
             try {
-                $zipData->copyDataToStream($handle);
+                if ($isSizeLimited && !$zipData instanceof ZipSourceFileData) {
+                    self::copyDataOfExpectedSize($entry, $zipData, $handle);
+                } else {
+                    $zipData->copyDataToStream($handle);
+                }
             } catch (ZipException $e) {
+                fclose($handle);
                 unlink($file);
 
                 throw $e;
@@ -492,7 +505,8 @@ class ZipFile implements \Countable, \ArrayAccess, \Iterator
 
     /**
      * Checks the limits before anything is written to the disk. The declared sizes
-     * can be used, because an entry is never read beyond its declared size.
+     * can be used, because an entry of an archive is never read beyond its declared
+     * size, and the size of new data is checked again when it is copied.
      *
      * @param ZipEntry[] $zipEntries
      * @param mixed      $maxSize
@@ -529,10 +543,7 @@ class ZipFile implements \Countable, \ArrayAccess, \Iterator
             if ($entry->isDirectory()) {
                 continue;
             }
-            $data = $entry->getData();
-            $size = $data instanceof ZipSourceFileData
-                ? $data->getUncompressedSize()
-                : max(0, $entry->getUncompressedSize());
+            $size = self::getExpectedSize($entry);
 
             // compare with the rest, because the sum of the sizes may overflow
             if ($size > $remaining) {
@@ -542,6 +553,48 @@ class ZipFile implements \Countable, \ArrayAccess, \Iterator
             }
             $remaining -= $size;
         }
+    }
+
+    private static function getExpectedSize(ZipEntry $entry): int
+    {
+        $data = $entry->getData();
+
+        return $data instanceof ZipSourceFileData
+            ? $data->getUncompressedSize()
+            : max(0, $entry->getUncompressedSize());
+    }
+
+    /**
+     * Copies new data that is not saved yet. Its stream or file may have grown
+     * since it was added.
+     *
+     * @param resource $outStream
+     *
+     * @throws ZipException if there is more data than expected
+     */
+    private static function copyDataOfExpectedSize(ZipEntry $entry, ZipData $data, $outStream): void
+    {
+        $stream = $data->getDataAsStream();
+
+        if (stream_get_meta_data($stream)['seekable']) {
+            rewind($stream);
+        }
+        $size = self::getExpectedSize($entry);
+
+        if ($size > 0) {
+            stream_copy_to_stream($stream, $outStream, $size);
+        }
+
+        if ((string) fread($stream, 1) !== '') {
+            throw self::createSizeChangedException($entry);
+        }
+    }
+
+    private static function createSizeChangedException(ZipEntry $entry): ZipException
+    {
+        return new ZipException(
+            \sprintf('The size of entry "%s" has increased since it was added.', $entry->getName())
+        );
     }
 
     /**
