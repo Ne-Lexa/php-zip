@@ -239,7 +239,8 @@ final class ZipEntryStreamWrapper
      */
     public function stream_flush(): bool
     {
-        return fflush($this->fp);
+        // PHP may close the underlying stream first when a script ends
+        return \is_resource($this->fp) && fflush($this->fp);
     }
 
     /**

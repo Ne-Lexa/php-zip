@@ -170,4 +170,28 @@ final class StreamEntryTest extends ZipTestCase
             $zipFile->close();
         }
     }
+
+    /**
+     * PHP destroys resources in any order when a script ends.
+     */
+    public function testChangedStreamIsNotClosedBeforeExit(): void
+    {
+        $code = 'require ' . var_export(\dirname(__DIR__) . '/vendor/autoload.php', true) . ';'
+            . '$zipFile = new PhpZip\ZipFile();'
+            . '$zipFile->addFromString("a", "12345");'
+            . '$zipFile->openFromString($zipFile->outputAsString());'
+            . '$stream = $zipFile->getEntryStream("a");'
+            . 'fwrite($stream, "6");';
+        $script = $this->outputFilename . '.php';
+        file_put_contents($script, '<?php ' . $code);
+
+        try {
+            exec(escapeshellarg(\PHP_BINARY) . ' ' . escapeshellarg($script) . ' 2>&1', $output, $exitCode);
+        } finally {
+            unlink($script);
+        }
+
+        self::assertSame(0, $exitCode, implode(\PHP_EOL, $output));
+        self::assertSame([], $output);
+    }
 }
